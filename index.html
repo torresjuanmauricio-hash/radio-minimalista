@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Radio Minimalista</title>
+    <link rel="stylesheet" href="style.css">
+</head>
+<body>
+    <header>
+        <h1>Radio Global</h1>
+    </header>
+    <main>
+        <form id="searchForm">
+            <select id="country" required>
+                <option value="">País</option>
+            </select>
+            <select id="language" required>
+                <option value="">Idioma</option>
+            </select>
+            <select id="theme" required>
+                <option value="">Temática</option>
+                <option value="news">Noticias</option>
+                <option value="music">Música</option>
+                <option value="talk">Charla / Talk</option>
+                <option value="sports">Deportes</option>
+                <option value="culture">Cultura</option>
+            </select>
+            <button type="submit">Buscar</button>
+        </form>
+        <div id="results" class="results-container"></div>
+        <div id="player-container" class="player-container hidden">
+            <p id="current-station">Estación seleccionada</p>
+            <audio id="audioPlayer" controls></audio>
+        </div>
+    </main>
+    <script src="script.js"></script>
+</body>
+</html>
