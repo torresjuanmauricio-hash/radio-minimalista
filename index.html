@@ -11,13 +11,13 @@
     <title>Radio Global</title>
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
-   <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="apple-touch-icon" href="icon-192.png">
 </head>
 <body>
     <header>
         <h1>Radio Global</h1>
         <button id="installBtn" class="hidden">Instalar app</button>
-        <button id="iosInstallHint" class="hidden">Añadir a inicio</button>
+        <button id="iosInstallBtn" class="hidden">📲 Añadir a inicio</button>
     </header>
     <main>
         <form id="searchForm">
@@ -50,10 +50,36 @@
         <div id="favorites" class="results-container hidden"></div>
         <div id="player-container" class="player-container hidden">
             <p id="current-station">Estación seleccionada</p>
-            <audio id="audioPlayer" controls></audio>
+            <audio id="audioPlayer" controls playsinline preload="none"></audio>
+            <button id="reconnectBtn" class="hidden">🔄 Reconectar</button>
             <button id="favBtn" class="hidden">⭐ Añadir a favoritos</button>
         </div>
     </main>
+    
+    <!-- Modal de instrucciones iOS -->
+    <div id="iosModal" class="modal hidden">
+        <div class="modal-content">
+            <h3>Añadir a pantalla de inicio</h3>
+            <div class="ios-instructions">
+                <div class="instruction-step">
+                    <span class="step-icon">1️⃣</span>
+                    <p>Pulsa el botón <strong>Compartir</strong> en la barra inferior de Safari</p>
+                    <div class="icon-share">⬆️</div>
+                </div>
+                <div class="instruction-step">
+                    <span class="step-icon">2️⃣</span>
+                    <p>Desplázate hacia abajo y pulsa <strong>"Añadir a pantalla de inicio"</strong></p>
+                    <div class="icon-add">➕</div>
+                </div>
+                <div class="instruction-step">
+                    <span class="step-icon">3️⃣</span>
+                    <p>Pulsa <strong>"Añadir"</strong> en la esquina superior derecha</p>
+                </div>
+            </div>
+            <button id="closeModal" class="modal-close">Entendido</button>
+        </div>
+    </div>
+    
     <script src="script.js"></script>
 </body>
 </html>
