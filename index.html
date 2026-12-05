@@ -2,36 +2,56 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Radio Minimalista</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <meta name="theme-color" content="#007bff">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="Radio Global">
+    <meta name="description" content="Radio online global con búsqueda por país, idioma y temática.">
+    <title>Radio Global</title>
     <link rel="stylesheet" href="style.css">
+    <link rel="manifest" href="manifest.json">
+    <link rel="apple-touch-icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='%23007bff'/><text x='50' y='65' font-size='60' text-anchor='middle' fill='white'>📻</text></svg>">
 </head>
 <body>
     <header>
         <h1>Radio Global</h1>
+        <button id="installBtn" class="hidden">Instalar app</button>
+        <button id="iosInstallHint" class="hidden">Añadir a inicio</button>
     </header>
     <main>
         <form id="searchForm">
-            <select id="country" required>
-                <option value="">País</option>
+            <input type="text" id="keyword" placeholder="Buscar por nombre...">
+            <select id="country">
+                <option value="">Todos los países</option>
             </select>
-            <select id="language" required>
-                <option value="">Idioma</option>
+            <select id="language">
+                <option value="">Todos los idiomas</option>
             </select>
-            <select id="theme" required>
-                <option value="">Temática</option>
+            <select id="theme">
+                <option value="">Todas las temáticas</option>
                 <option value="news">Noticias</option>
                 <option value="music">Música</option>
                 <option value="talk">Charla / Talk</option>
                 <option value="sports">Deportes</option>
                 <option value="culture">Cultura</option>
+                <option value="podcast">Podcast</option>
+                <option value="education">Educación</option>
+                <option value="comedy">Comedia</option>
+                <option value="religion">Religión</option>
             </select>
             <button type="submit">Buscar</button>
         </form>
+        <nav class="tabs">
+            <button class="tab active" data-tab="results">Resultados</button>
+            <button class="tab" data-tab="favorites">Favoritos</button>
+        </nav>
         <div id="results" class="results-container"></div>
+        <div id="favorites" class="results-container hidden"></div>
         <div id="player-container" class="player-container hidden">
             <p id="current-station">Estación seleccionada</p>
             <audio id="audioPlayer" controls></audio>
+            <button id="favBtn" class="hidden">⭐ Añadir a favoritos</button>
         </div>
     </main>
     <script src="script.js"></script>
