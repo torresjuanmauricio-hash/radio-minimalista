@@ -2,7 +2,14 @@
 let reconnectTimeout = null;
 let isReconnecting = false;
 
-isSecureUrl()
+function isSecureUrl(url) {
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === "https:" || parsed.protocol === "http:";
+    } catch {
+        return false;
+    }
+}
 function playStation(station) {if (!isSecureUrl(station.url_resolved)) {
         alert("Esta emisora usa un protocolo inseguro y no se puede reproducir.");
         return;
