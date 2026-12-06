@@ -2,7 +2,11 @@
 let reconnectTimeout = null;
 let isReconnecting = false;
 
-function playStation(station) {
+isSecureUrl()
+function playStation(station) {if (!isSecureUrl(station.url_resolved)) {
+        alert("Esta emisora usa un protocolo inseguro y no se puede reproducir.");
+        return;
+    }
     currentStation = station;
     currentStationText.textContent = `Reproduciendo: ${station.name}`;
     audioPlayer.src = station.url_resolved;
