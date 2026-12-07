@@ -22,7 +22,11 @@ let deferredPrompt = null;
 let reconnectTimeout = null;
 let isReconnecting = false;
 
-// ====== SEGURIDAD: SANITIZAR TEXTO (Previene inyección de código) ======
+// Estado para la navegación entre emisoras
+let currentStationList = [];
+let currentStationIndex = -1;
+
+// ====== SEGURIDAD: SANITIZAR TEXTO ======
 function sanitize(text) {
     if (!text) return "—";
     const div = document.createElement("div");
@@ -101,6 +105,7 @@ async function searchStations(event) {
 }
 
 function renderStations(stations, container) {
+    currentStationList = stations; // Actualiza la lista activa para la navegación
     container.innerHTML = "";
     if (stations.length === 0) {
         container.innerHTML = "<p>No se encontraron estaciones.</p>";
@@ -111,7 +116,6 @@ function renderStations(stations, container) {
         const isFav = favs.some(f => f.url_resolved === station.url_resolved);
         const card = document.createElement("div");
         card.className = "station-card";
-        // Aquí se aplica sanitize() a todos los datos de la API
         card.innerHTML = `
             <button class="fav-toggle" title="Favorito">${isFav ? "⭐" : "☆"}</button>
             <h3>${sanitize(station.name)}</h3>
@@ -128,14 +132,15 @@ function renderStations(stations, container) {
     });
 }
 
-// ====== REPRODUCTOR CON RECONEXIÓN AUTOMÁTICA ======
+// ====== REPRODUCTOR Y NAVEGACIÓN ======
 function playStation(station) {
-    // Validación de seguridad antes de reproducir
     if (!isSecureUrl(station.url_resolved)) {
         alert("Esta emisora usa un protocolo inseguro y no se puede reproducir.");
         return;
     }
     currentStation = station;
+    currentStationIndex = currentStationList.findIndex(s => s.url_resolved === station.url_resolved);
+    
     currentStationText.textContent = `Reproduciendo: ${sanitize(station.name)}`;
     audioPlayer.src = station.url_resolved;
     playerContainer.classList.remove("hidden");
@@ -153,192 +158,24 @@ function playStation(station) {
     });
 }
 
-audioPlayer.addEventListener("stalled", () => {
-    console.log("Audio stalled");
-    scheduleReconnect();
-});
+function playNext() {
+    if (currentStationList.length === 0) return;
+    currentStationIndex = (currentStationIndex + 1) % currentStationList.length;
+    playStation(currentStationList[currentStationIndex]);
+}
 
-audioPlayer.addEventListener("waiting", () => {
-    console.log("Audio waiting");
-    scheduleReconnect();
-});
+function playPrevious() {
+    if (currentStationList.length === 0) return;
+    currentStationIndex = (currentStationIndex - 1 + currentStationList.length) % currentStationList.length;
+    playStation(currentStationList[currentStationIndex]);
+}
 
-audioPlayer.addEventListener("error", (e) => {
-    console.error("Audio error:", e);
-    showReconnectButton();
-});
+document.getElementById("nextBtn").addEventListener("click", playNext);
+document.getElementById("prevBtn").addEventListener("click", playPrevious);
 
+// Eventos de audio para iOS
+audioPlayer.addEventListener("stalled", () => { console.log("Audio stalled"); scheduleReconnect(); });
+audioPlayer.addEventListener("waiting", () => { console.log("Audio waiting"); scheduleReconnect(); });
+audioPlayer.addEventListener("error", (e) => { console.error("Audio error:", e); showReconnectButton(); });
 audioPlayer.addEventListener("pause", () => {
-    if (currentStation && !audioPlayer.ended && !audioPlayer.paused) {
-        scheduleReconnect();
-    }
-});
-
-function scheduleReconnect() {
-    if (isReconnecting || !currentStation) return;
-    if (reconnectTimeout) clearTimeout(reconnectTimeout);
-    reconnectTimeout = setTimeout(() => {
-        reconnectAudio();
-    }, 3000);
-}
-
-function reconnectAudio() {
-    if (!currentStation) return;
-    isReconnecting = true;
-    console.log("Intentando reconectar...");
-    
-    const currentSrc = audioPlayer.src;
-    audioPlayer.src = "";
-    audioPlayer.src = currentSrc;
-    
-    audioPlayer.play().then(() => {
-        console.log("Reconexión exitosa");
-        reconnectBtn.classList.add("hidden");
-        isReconnecting = false;
-    }).catch(error => {
-        console.error("Error en reconexión:", error);
-        showReconnectButton();
-        isReconnecting = false;
-    });
-}
-
-function showReconnectButton() {
-    reconnectBtn.classList.remove("hidden");
-}
-
-reconnectBtn.addEventListener("click", () => {
-    reconnectAudio();
-});
-
-// ====== FAVORITOS ======
-function getFavorites() {
-    try { return JSON.parse(localStorage.getItem(FAV_KEY)) || []; }
-    catch { return []; }
-}
-
-function saveFavorites(favs) {
-    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
-}
-
-function toggleFavorite(station) {
-    const favs = getFavorites();
-    const idx = favs.findIndex(f => f.url_resolved === station.url_resolved);
-    if (idx >= 0) {
-        favs.splice(idx, 1);
-    } else {
-        favs.push({
-            name: station.name,
-            country: station.country,
-            language: station.language,
-            tags: station.tags,
-            url_resolved: station.url_resolved
-        });
-    }
-    saveFavorites(favs);
-    if (currentStation && currentStation.url_resolved === station.url_resolved) {
-        updateFavButton();
-    }
-}
-
-function updateFavButton() {
-    if (!currentStation) return;
-    const isFav = getFavorites().some(f => f.url_resolved === currentStation.url_resolved);
-    favBtn.classList.remove("hidden");
-    favBtn.textContent = isFav ? "⭐ En favoritos" : "☆ Añadir a favoritos";
-    favBtn.classList.toggle("is-fav", isFav);
-}
-
-function renderFavorites() {
-    const favs = getFavorites();
-    if (favs.length === 0) {
-        favoritesContainer.innerHTML = "<p>Aún no tienes emisoras favoritas.</p>";
-        return;
-    }
-    favoritesContainer.innerHTML = "";
-    favs.forEach(station => {
-        const card = document.createElement("div");
-        card.className = "station-card";
-        // Aquí también se aplica sanitize()
-        card.innerHTML = `
-            <button class="fav-toggle" title="Eliminar">⭐</button>
-            <h3>${sanitize(station.name)}</h3>
-            <p>${sanitize(station.country)} | ${sanitize(station.language)} | ${sanitize(station.tags)}</p>
-        `;
-        card.querySelector(".fav-toggle").addEventListener("click", (e) => {
-            e.stopPropagation();
-            toggleFavorite(station);
-            renderFavorites();
-        });
-        card.addEventListener("click", () => playStation(station));
-        favoritesContainer.appendChild(card);
-    });
-}
-
-// ====== PESTAÑAS ======
-tabs.forEach(tab => {
-    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
-});
-
-function switchTab(name) {
-    tabs.forEach(t => t.classList.toggle("active", t.dataset.tab === name));
-    resultsContainer.classList.toggle("hidden", name !== "results");
-    favoritesContainer.classList.toggle("hidden", name !== "favorites");
-    if (name === "favorites") renderFavorites();
-}
-
-// ====== PWA / INSTALACIÓN ======
-window.addEventListener("beforeinstallprompt", (e) => {
-    e.preventDefault();
-    deferredPrompt = e;
-    installBtn.classList.remove("hidden");
-});
-
-installBtn.addEventListener("click", async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    await deferredPrompt.userChoice;
-    deferredPrompt = null;
-    installBtn.classList.add("hidden");
-});
-
-window.addEventListener("appinstalled", () => {
-    installBtn.classList.add("hidden");
-    iosInstallBtn.classList.add("hidden");
-});
-
-const iosModal = document.getElementById("iosModal");
-const closeModal = document.getElementById("closeModal");
-
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
-
-if (isIOS && !isStandalone) {
-    iosInstallBtn.classList.remove("hidden");
-    iosInstallBtn.addEventListener("click", () => {
-        iosModal.classList.remove("hidden");
-    });
-}
-
-closeModal.addEventListener("click", () => {
-    iosModal.classList.add("hidden");
-});
-
-iosModal.addEventListener("click", (e) => {
-    if (e.target === iosModal) {
-        iosModal.classList.add("hidden");
-    }
-});
-
-// ====== SERVICE WORKER ======
-if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(e => console.error("SW error:", e));
-}
-
-// ====== INICIALIZACIÓN ======
-loadCountries();
-loadLanguages();
-searchForm.addEventListener("submit", searchStations);
-favBtn.addEventListener("click", () => { 
-    if (currentStation) toggleFavorite(currentStation); 
-    updateFavButton(); 
-});
+    if (currentStation && !audioPlayer.ended && !
