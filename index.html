@@ -8,7 +8,7 @@
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Radio Global">
     <meta name="description" content="Radio online global con búsqueda por país, idioma y temática.">
-<meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
+    <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
     <title>Radio Global</title>
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
@@ -49,11 +49,18 @@
         </nav>
         <div id="results" class="results-container"></div>
         <div id="favorites" class="results-container hidden"></div>
+        
         <div id="player-container" class="player-container hidden">
             <p id="current-station">Estación seleccionada</p>
-            <audio id="audioPlayer" controls playsinline preload="none"></audio>
-            <button id="reconnectBtn" class="hidden">🔄 Reconectar</button>
-            <button id="favBtn" class="hidden">⭐ Añadir a favoritos</button>
+            <div class="player-controls">
+                <button id="prevBtn" class="nav-btn" title="Emisora anterior">⏮️</button>
+                <audio id="audioPlayer" controls playsinline preload="none"></audio>
+                <button id="nextBtn" class="nav-btn" title="Emisora siguiente">⏭️</button>
+            </div>
+            <div class="player-actions">
+                <button id="reconnectBtn" class="hidden">🔄 Reconectar</button>
+                <button id="favBtn" class="hidden">⭐ Añadir a favoritos</button>
+            </div>
         </div>
     </main>
     
