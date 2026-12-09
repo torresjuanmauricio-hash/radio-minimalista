@@ -21,8 +21,6 @@ let currentStation = null;
 let deferredPrompt = null;
 let reconnectTimeout = null;
 let isReconnecting = false;
-
-// Estado para la navegación entre emisoras
 let currentStationList = [];
 let currentStationIndex = -1;
 
@@ -56,7 +54,9 @@ async function loadCountries() {
             opt.textContent = `${c.name} (${c.stationcount})`;
             countrySelect.appendChild(opt);
         });
-    } catch (e) { console.error("Error países:", e); }
+    } catch (e) { 
+        console.error("Error países:", e); 
+    }
 }
 
 async function loadLanguages() {
@@ -70,7 +70,9 @@ async function loadLanguages() {
             opt.textContent = `${l.name} (${l.stationcount})`;
             languageSelect.appendChild(opt);
         });
-    } catch (e) { console.error("Error idiomas:", e); }
+    } catch (e) { 
+        console.error("Error idiomas:", e); 
+    }
 }
 
 // ====== BÚSQUEDA FLEXIBLE ======
@@ -105,7 +107,11 @@ async function searchStations(event) {
 }
 
 function renderStations(stations, container) {
-    currentStationList = stations; // Actualiza la lista activa para la navegación
+    if (!stations || !Array.isArray(stations)) {
+        container.innerHTML = "<p>Error al cargar estaciones.</p>";
+        return;
+    }
+    currentStationList = stations;
     container.innerHTML = "";
     if (stations.length === 0) {
         container.innerHTML = "<p>No se encontraron estaciones.</p>";
@@ -134,6 +140,10 @@ function renderStations(stations, container) {
 
 // ====== REPRODUCTOR Y NAVEGACIÓN ======
 function playStation(station) {
+    if (!station || !station.url_resolved) {
+        console.error("Estación inválida");
+        return;
+    }
     if (!isSecureUrl(station.url_resolved)) {
         alert("Esta emisora usa un protocolo inseguro y no se puede reproducir.");
         return;
@@ -170,12 +180,214 @@ function playPrevious() {
     playStation(currentStationList[currentStationIndex]);
 }
 
-document.getElementById("nextBtn").addEventListener("click", playNext);
-document.getElementById("prevBtn").addEventListener("click", playPrevious);
+// VERIFICACIÓN DE ELEMENTOS ANTES DE AGREGAR EVENT LISTENERS
+const prevBtn = document.getElementById("prevBtn");
+const nextBtn = document.getElementById("nextBtn");
+
+if (prevBtn) {
+    prevBtn.addEventListener("click", playPrevious);
+} else {
+    console.warn("Botón prevBtn no encontrado en el DOM");
+}
+
+if (nextBtn) {
+    nextBtn.addEventListener("click", playNext);
+} else {
+    console.warn("Botón nextBtn no encontrado en el DOM");
+}
 
 // Eventos de audio para iOS
-audioPlayer.addEventListener("stalled", () => { console.log("Audio stalled"); scheduleReconnect(); });
-audioPlayer.addEventListener("waiting", () => { console.log("Audio waiting"); scheduleReconnect(); });
-audioPlayer.addEventListener("error", (e) => { console.error("Audio error:", e); showReconnectButton(); });
+audioPlayer.addEventListener("stalled", () => { 
+    console.log("Audio stalled"); 
+    scheduleReconnect(); 
+});
+
+audioPlayer.addEventListener("waiting", () => { 
+    console.log("Audio waiting"); 
+    scheduleReconnect(); 
+});
+
+audioPlayer.addEventListener("error", (e) => { 
+    console.error("Audio error:", e); 
+    showReconnectButton(); 
+});
+
 audioPlayer.addEventListener("pause", () => {
-    if (currentStation && !audioPlayer.ended && !
+    if (currentStation && !audioPlayer.ended && !audioPlayer.paused) {
+        scheduleReconnect();
+    }
+});
+
+function scheduleReconnect() {
+    if (isReconnecting || !currentStation) return;
+    if (reconnectTimeout) clearTimeout(reconnectTimeout);
+    reconnectTimeout = setTimeout(() => { 
+        reconnectAudio(); 
+    }, 3000);
+}
+
+function reconnectAudio() {
+    if (!currentStation) return;
+    isReconnecting = true;
+    console.log("Intentando reconectar...");
+    const currentSrc = audioPlayer.src;
+    audioPlayer.src = "";
+    audioPlayer.src = currentSrc;
+    audioPlayer.play().then(() => {
+        console.log("Reconexión exitosa");
+        reconnectBtn.classList.add("hidden");
+        isReconnecting = false;
+    }).catch(error => {
+        console.error("Error en reconexión:", error);
+        showReconnectButton();
+        isReconnecting = false;
+    });
+}
+
+function showReconnectButton() {
+    reconnectBtn.classList.remove("hidden");
+}
+
+reconnectBtn.addEventListener("click", () => { 
+    reconnectAudio(); 
+});
+
+// ====== FAVORITOS ======
+function getFavorites() {
+    try { 
+        return JSON.parse(localStorage.getItem(FAV_KEY)) || []; 
+    } catch { 
+        return []; 
+    }
+}
+
+function saveFavorites(favs) {
+    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
+}
+
+function toggleFavorite(station) {
+    const favs = getFavorites();
+    const idx = favs.findIndex(f => f.url_resolved === station.url_resolved);
+    if (idx >= 0) {
+        favs.splice(idx, 1);
+    } else {
+        favs.push({
+            name: station.name,
+            country: station.country,
+            language: station.language,
+            tags: station.tags,
+            url_resolved: station.url_resolved
+        });
+    }
+    saveFavorites(favs);
+    if (currentStation && currentStation.url_resolved === station.url_resolved) {
+        updateFavButton();
+    }
+}
+
+function updateFavButton() {
+    if (!currentStation) return;
+    const isFav = getFavorites().some(f => f.url_resolved === currentStation.url_resolved);
+    favBtn.classList.remove("hidden");
+    favBtn.textContent = isFav ? "⭐ En favoritos" : "☆ Añadir a favoritos";
+    favBtn.classList.toggle("is-fav", isFav);
+}
+
+function renderFavorites() {
+    const favs = getFavorites();
+    currentStationList = favs;
+    if (favs.length === 0) {
+        favoritesContainer.innerHTML = "<p>Aún no tienes emisoras favoritas.</p>";
+        return;
+    }
+    favoritesContainer.innerHTML = "";
+    favs.forEach(station => {
+        const card = document.createElement("div");
+        card.className = "station-card";
+        card.innerHTML = `
+            <button class="fav-toggle" title="Eliminar">⭐</button>
+            <h3>${sanitize(station.name)}</h3>
+            <p>${sanitize(station.country)} | ${sanitize(station.language)} | ${sanitize(station.tags)}</p>
+        `;
+        card.querySelector(".fav-toggle").addEventListener("click", (e) => {
+            e.stopPropagation();
+            toggleFavorite(station);
+            renderFavorites();
+        });
+        card.addEventListener("click", () => playStation(station));
+        favoritesContainer.appendChild(card);
+    });
+}
+
+// ====== PESTAÑAS ======
+tabs.forEach(tab => {
+    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+});
+
+function switchTab(name) {
+    tabs.forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+    resultsContainer.classList.toggle("hidden", name !== "results");
+    favoritesContainer.classList.toggle("hidden", name !== "favorites");
+    if (name === "favorites") renderFavorites();
+}
+
+// ====== PWA / INSTALACIÓN ======
+window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredPrompt = e;
+    installBtn.classList.remove("hidden");
+});
+
+installBtn.addEventListener("click", async () => {
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    await deferredPrompt.userChoice;
+    deferredPrompt = null;
+    installBtn.classList.add("hidden");
+});
+
+window.addEventListener("appinstalled", () => {
+    installBtn.classList.add("hidden");
+    iosInstallBtn.classList.add("hidden");
+});
+
+const iosModal = document.getElementById("iosModal");
+const closeModal = document.getElementById("closeModal");
+
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
+const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
+
+if (isIOS && !isStandalone) {
+    iosInstallBtn.classList.remove("hidden");
+    iosInstallBtn.addEventListener("click", () => { 
+        iosModal.classList.remove("hidden"); 
+    });
+}
+
+if (closeModal) {
+    closeModal.addEventListener("click", () => { 
+        iosModal.classList.add("hidden"); 
+    });
+}
+
+if (iosModal) {
+    iosModal.addEventListener("click", (e) => {
+        if (e.target === iosModal) { 
+            iosModal.classList.add("hidden"); 
+        }
+    });
+}
+
+// ====== SERVICE WORKER ======
+if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("sw.js").catch(e => console.error("SW error:", e));
+}
+
+// ====== INICIALIZACIÓN ======
+loadCountries();
+loadLanguages();
+searchForm.addEventListener("submit", searchStations);
+favBtn.addEventListener("click", () => { 
+    if (currentStation) toggleFavorite(currentStation); 
+    updateFavButton(); 
+});
