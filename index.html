@@ -1,92 +1,110 @@
 <!DOCTYPE html>
-<html lang="es">
+<html lang="es" dir="ltr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-    <meta name="theme-color" content="#007bff">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#eef7f0">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#07130d">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-    <meta name="apple-mobile-web-app-title" content="Radio Global">
-    <meta name="description" content="Radio online global con búsqueda por país, idioma y temática.">
+    <meta name="apple-mobile-web-app-title" content="Radio Minimalista">
+    <meta name="description" content="Radio Minimalista: radio en vivo con búsqueda por país, idioma y temática.">
     <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
-    <title>Radio Global</title>
+    <title>Radio Minimalista</title>
     <link rel="stylesheet" href="style.css">
     <link rel="manifest" href="manifest.json">
     <link rel="apple-touch-icon" href="icon-192.png">
+    <link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
 </head>
 <body>
     <header>
-        <h1>Radio Global</h1>
-        <button id="installBtn" class="hidden">Instalar app</button>
-        <button id="iosInstallBtn" class="hidden">📲 Añadir a inicio</button>
+        <h1>Radio Minimalista</h1>
+        <div class="header-actions">
+            <label class="language-picker">
+                <span id="languageLabel" data-i18n="uiLanguage">Idioma</span>
+                <select id="uiLanguage" aria-labelledby="languageLabel">
+                    <option value="es">Español</option>
+                    <option value="en">English</option>
+                    <option value="it">Italiano</option>
+                    <option value="de">Deutsch</option>
+                    <option value="pt">Português</option>
+                </select>
+            </label>
+            <button id="installBtn" class="hidden" type="button" data-i18n="install">Instalar app</button>
+            <button id="iosInstallBtn" class="hidden" type="button" data-i18n="iosInstall">Añadir a inicio</button>
+        </div>
     </header>
     <main>
         <form id="searchForm">
-            <input type="text" id="keyword" placeholder="Buscar por nombre...">
+            <label class="visually-hidden" for="keyword" data-i18n="searchLabel">Buscar por nombre</label>
+            <input type="search" id="keyword" data-i18n-placeholder="searchPlaceholder" placeholder="Buscar por nombre..." autocomplete="off">
+            <label class="visually-hidden" for="country" data-i18n="countryLabel">País</label>
             <select id="country">
-                <option value="">Todos los países</option>
+                <option value="" data-i18n="allCountries">Todos los países</option>
             </select>
+            <label class="visually-hidden" for="language" data-i18n="stationLanguageLabel">Idioma de la emisora</label>
             <select id="language">
-                <option value="">Todos los idiomas</option>
+                <option value="" data-i18n="allLanguages">Todos los idiomas</option>
             </select>
+            <label class="visually-hidden" for="theme" data-i18n="themeLabel">Temática</label>
             <select id="theme">
-                <option value="">Todas las temáticas</option>
-                <option value="news">Noticias</option>
-                <option value="music">Música</option>
-                <option value="talk">Charla / Talk</option>
-                <option value="sports">Deportes</option>
-                <option value="culture">Cultura</option>
-                <option value="podcast">Podcast</option>
-                <option value="education">Educación</option>
-                <option value="comedy">Comedia</option>
-                <option value="religion">Religión</option>
+                <option value="" data-i18n="allThemes">Todas las temáticas</option>
+                <option value="news" data-i18n="themeNews">Noticias</option>
+                <option value="music" data-i18n="themeMusic">Música</option>
+                <option value="talk" data-i18n="themeTalk">Charla</option>
+                <option value="sports" data-i18n="themeSports">Deportes</option>
+                <option value="culture" data-i18n="themeCulture">Cultura</option>
+                <option value="podcast" data-i18n="themePodcast">Podcast</option>
+                <option value="education" data-i18n="themeEducation">Educación</option>
+                <option value="comedy" data-i18n="themeComedy">Comedia</option>
+                <option value="religion" data-i18n="themeReligion">Religión</option>
             </select>
-            <button type="submit">Buscar</button>
+            <button type="submit" data-i18n="search">Buscar</button>
         </form>
-        <nav class="tabs">
-            <button class="tab active" data-tab="results">Resultados</button>
-            <button class="tab" data-tab="favorites">Favoritos</button>
+        <nav class="tabs" aria-label="Radio Minimalista">
+            <button class="tab active" type="button" data-tab="results" aria-pressed="true" data-i18n="results">Resultados</button>
+            <button class="tab" type="button" data-tab="favorites" aria-pressed="false" data-i18n="favorites">Favoritos</button>
         </nav>
         <div id="results" class="results-container"></div>
         <div id="favorites" class="results-container hidden"></div>
-        
+
         <div id="player-container" class="player-container hidden">
-            <p id="current-station">Estación seleccionada</p>
+            <p id="current-station" data-i18n="selectedStation">Emisora seleccionada</p>
+            <p id="player-status" class="player-status" role="status" aria-live="polite"></p>
             <div class="player-controls">
-                <button id="prevBtn" class="nav-btn" title="Emisora anterior">⏮️</button>
+                <button id="prevBtn" class="nav-btn" type="button" aria-label="Emisora anterior" title="Emisora anterior">⏮</button>
                 <audio id="audioPlayer" controls playsinline preload="none"></audio>
-                <button id="nextBtn" class="nav-btn" title="Emisora siguiente">⏭️</button>
+                <button id="nextBtn" class="nav-btn" type="button" aria-label="Emisora siguiente" title="Emisora siguiente">⏭</button>
             </div>
             <div class="player-actions">
-                <button id="reconnectBtn" class="hidden">🔄 Reconectar</button>
-                <button id="favBtn" class="hidden">⭐ Añadir a favoritos</button>
+                <button id="reconnectBtn" class="hidden" type="button" data-i18n="reconnect">Reconectar</button>
+                <button id="favBtn" class="hidden" type="button">☆</button>
             </div>
         </div>
     </main>
-    
-    <div id="iosModal" class="modal hidden">
+
+    <div id="iosModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="iosModalTitle">
         <div class="modal-content">
-            <h3>Añadir a pantalla de inicio</h3>
+            <h3 id="iosModalTitle" data-i18n="iosTitle">Añadir a pantalla de inicio</h3>
             <div class="ios-instructions">
                 <div class="instruction-step">
-                    <span class="step-icon">1️⃣</span>
-                    <p>Pulsa el botón <strong>Compartir</strong> en la barra inferior de Safari</p>
-                    <div class="icon-share">⬆️</div>
+                    <span class="step-icon" aria-hidden="true">1</span>
+                    <p data-i18n="iosStep1">Pulsa el botón Compartir en la barra inferior de Safari.</p>
                 </div>
                 <div class="instruction-step">
-                    <span class="step-icon">2️⃣</span>
-                    <p>Desplázate hacia abajo y pulsa <strong>"Añadir a pantalla de inicio"</strong></p>
-                    <div class="icon-add">➕</div>
+                    <span class="step-icon" aria-hidden="true">2</span>
+                    <p data-i18n="iosStep2">Desplázate hacia abajo y pulsa «Añadir a pantalla de inicio».</p>
                 </div>
                 <div class="instruction-step">
-                    <span class="step-icon">3️⃣</span>
-                    <p>Pulsa <strong>"Añadir"</strong> en la esquina superior derecha</p>
+                    <span class="step-icon" aria-hidden="true">3</span>
+                    <p data-i18n="iosStep3">Pulsa «Añadir» en la esquina superior derecha.</p>
                 </div>
             </div>
-            <button id="closeModal" class="modal-close">Entendido</button>
+            <button id="closeModal" class="modal-close" type="button" data-i18n="understood">Entendido</button>
         </div>
     </div>
-    
+
     <script src="script.js"></script>
 </body>
 </html>
