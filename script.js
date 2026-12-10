@@ -1,335 +1,657 @@
+"use strict";
+
 const API_BASE = "https://de1.api.radio-browser.info/json";
 const FAV_KEY = "radioFavoritos";
+const LANG_KEY = "radioMinimalistaIdioma";
+const SUPPORTED_LANGS = ["es", "en", "it", "de", "pt"];
 
-const countrySelect = document.getElementById("country");
-const languageSelect = document.getElementById("language");
-const themeSelect = document.getElementById("theme");
-const keywordInput = document.getElementById("keyword");
-const searchForm = document.getElementById("searchForm");
-const resultsContainer = document.getElementById("results");
-const favoritesContainer = document.getElementById("favorites");
-const audioPlayer = document.getElementById("audioPlayer");
-const playerContainer = document.getElementById("player-container");
-const currentStationText = document.getElementById("current-station");
-const favBtn = document.getElementById("favBtn");
-const reconnectBtn = document.getElementById("reconnectBtn");
-const installBtn = document.getElementById("installBtn");
-const iosInstallBtn = document.getElementById("iosInstallBtn");
+const I18N = {
+    es: {
+        uiLanguage: "Idioma", install: "Instalar app", iosInstall: "Añadir a inicio",
+        searchLabel: "Buscar por nombre", searchPlaceholder: "Buscar por nombre...",
+        countryLabel: "País", stationLanguageLabel: "Idioma de la emisora", themeLabel: "Temática",
+        allCountries: "Todos los países", allLanguages: "Todos los idiomas", allThemes: "Todas las temáticas",
+        themeNews: "Noticias", themeMusic: "Música", themeTalk: "Charla", themeSports: "Deportes",
+        themeCulture: "Cultura", themePodcast: "Podcast", themeEducation: "Educación",
+        themeComedy: "Comedia", themeReligion: "Religión",
+        search: "Buscar", results: "Resultados", favorites: "Favoritos",
+        searching: "Buscando...", searchError: "Error al buscar emisoras.",
+        loadError: "Error al cargar emisoras.", noStations: "No se encontraron emisoras.",
+        noFavorites: "Aún no tienes emisoras favoritas.",
+        selectedStation: "Emisora seleccionada", previous: "Emisora anterior", next: "Emisora siguiente",
+        reconnect: "Reconectar", addFavorite: "Añadir a favoritos", inFavorites: "En favoritos",
+        favorite: "Favorito", removeFavorite: "Quitar de favoritos", playStation: "Reproducir",
+        playing: "Reproduciendo", paused: "Pausado", stopped: "Detenido", loading: "Cargando...",
+        playError: "No se pudo reproducir esta emisora. Prueba reconectar u otra emisora.",
+        insecure: "Esta emisora usa un protocolo inseguro y no se puede reproducir.",
+        iosTitle: "Añadir a pantalla de inicio",
+        iosStep1: "Pulsa el botón Compartir en la barra inferior de Safari.",
+        iosStep2: "Desplázate hacia abajo y pulsa «Añadir a pantalla de inicio».",
+        iosStep3: "Pulsa «Añadir» en la esquina superior derecha.",
+        understood: "Entendido"
+    },
+    en: {
+        uiLanguage: "Language", install: "Install app", iosInstall: "Add to Home Screen",
+        searchLabel: "Search by name", searchPlaceholder: "Search by name...",
+        countryLabel: "Country", stationLanguageLabel: "Station language", themeLabel: "Topic",
+        allCountries: "All countries", allLanguages: "All languages", allThemes: "All topics",
+        themeNews: "News", themeMusic: "Music", themeTalk: "Talk", themeSports: "Sports",
+        themeCulture: "Culture", themePodcast: "Podcast", themeEducation: "Education",
+        themeComedy: "Comedy", themeReligion: "Religion",
+        search: "Search", results: "Results", favorites: "Favorites",
+        searching: "Searching...", searchError: "Error searching for stations.",
+        loadError: "Error loading stations.", noStations: "No stations found.",
+        noFavorites: "You have no favorite stations yet.",
+        selectedStation: "Selected station", previous: "Previous station", next: "Next station",
+        reconnect: "Reconnect", addFavorite: "Add to favorites", inFavorites: "In favorites",
+        favorite: "Favorite", removeFavorite: "Remove from favorites", playStation: "Play",
+        playing: "Playing", paused: "Paused", stopped: "Stopped", loading: "Loading...",
+        playError: "This station could not be played. Try reconnecting or another station.",
+        insecure: "This station uses an insecure protocol and cannot be played.",
+        iosTitle: "Add to Home Screen",
+        iosStep1: "Tap the Share button in Safari's bottom bar.",
+        iosStep2: "Scroll down and tap “Add to Home Screen”.",
+        iosStep3: "Tap “Add” in the top-right corner.",
+        understood: "Got it"
+    },
+    it: {
+        uiLanguage: "Lingua", install: "Installa app", iosInstall: "Aggiungi a Home",
+        searchLabel: "Cerca per nome", searchPlaceholder: "Cerca per nome...",
+        countryLabel: "Paese", stationLanguageLabel: "Lingua della stazione", themeLabel: "Tema",
+        allCountries: "Tutti i paesi", allLanguages: "Tutte le lingue", allThemes: "Tutti i temi",
+        themeNews: "Notizie", themeMusic: "Musica", themeTalk: "Talk", themeSports: "Sport",
+        themeCulture: "Cultura", themePodcast: "Podcast", themeEducation: "Istruzione",
+        themeComedy: "Commedia", themeReligion: "Religione",
+        search: "Cerca", results: "Risultati", favorites: "Preferiti",
+        searching: "Ricerca in corso...", searchError: "Errore nella ricerca delle stazioni.",
+        loadError: "Errore nel caricamento delle stazioni.", noStations: "Nessuna stazione trovata.",
+        noFavorites: "Non hai ancora stazioni preferite.",
+        selectedStation: "Stazione selezionata", previous: "Stazione precedente", next: "Stazione successiva",
+        reconnect: "Riconnetti", addFavorite: "Aggiungi ai preferiti", inFavorites: "Nei preferiti",
+        favorite: "Preferito", removeFavorite: "Rimuovi dai preferiti", playStation: "Riproduci",
+        playing: "In riproduzione", paused: "In pausa", stopped: "Fermato", loading: "Caricamento...",
+        playError: "Impossibile riprodurre questa stazione. Prova a riconnetterti o un'altra stazione.",
+        insecure: "Questa stazione usa un protocollo non sicuro e non può essere riprodotta.",
+        iosTitle: "Aggiungi alla schermata Home",
+        iosStep1: "Tocca il pulsante Condividi nella barra inferiore di Safari.",
+        iosStep2: "Scorri verso il basso e tocca «Aggiungi alla schermata Home».",
+        iosStep3: "Tocca «Aggiungi» nell'angolo in alto a destra.",
+        understood: "Capito"
+    },
+    de: {
+        uiLanguage: "Sprache", install: "App installieren", iosInstall: "Zum Home-Bildschirm",
+        searchLabel: "Nach Name suchen", searchPlaceholder: "Nach Name suchen...",
+        countryLabel: "Land", stationLanguageLabel: "Sendersprache", themeLabel: "Thema",
+        allCountries: "Alle Länder", allLanguages: "Alle Sprachen", allThemes: "Alle Themen",
+        themeNews: "Nachrichten", themeMusic: "Musik", themeTalk: "Talk", themeSports: "Sport",
+        themeCulture: "Kultur", themePodcast: "Podcast", themeEducation: "Bildung",
+        themeComedy: "Comedy", themeReligion: "Religion",
+        search: "Suchen", results: "Ergebnisse", favorites: "Favoriten",
+        searching: "Suche läuft...", searchError: "Fehler bei der Sendersuche.",
+        loadError: "Fehler beim Laden der Sender.", noStations: "Keine Sender gefunden.",
+        noFavorites: "Du hast noch keine Lieblingssender.",
+        selectedStation: "Ausgewählter Sender", previous: "Vorheriger Sender", next: "Nächster Sender",
+        reconnect: "Erneut verbinden", addFavorite: "Zu Favoriten hinzufügen", inFavorites: "In Favoriten",
+        favorite: "Favorit", removeFavorite: "Aus Favoriten entfernen", playStation: "Abspielen",
+        playing: "Wiedergabe läuft", paused: "Pausiert", stopped: "Gestoppt", loading: "Wird geladen...",
+        playError: "Dieser Sender konnte nicht abgespielt werden. Verbinde dich erneut oder wähle einen anderen Sender.",
+        insecure: "Dieser Sender nutzt ein unsicheres Protokoll und kann nicht abgespielt werden.",
+        iosTitle: "Zum Home-Bildschirm hinzufügen",
+        iosStep1: "Tippe auf die Teilen-Schaltfläche in der unteren Safari-Leiste.",
+        iosStep2: "Scrolle nach unten und tippe auf „Zum Home-Bildschirm“.",
+        iosStep3: "Tippe oben rechts auf „Hinzufügen“.",
+        understood: "Verstanden"
+    },
+    pt: {
+        uiLanguage: "Idioma", install: "Instalar app", iosInstall: "Adicionar ao início",
+        searchLabel: "Buscar por nome", searchPlaceholder: "Buscar por nome...",
+        countryLabel: "País", stationLanguageLabel: "Idioma da emissora", themeLabel: "Tema",
+        allCountries: "Todos os países", allLanguages: "Todos os idiomas", allThemes: "Todos os temas",
+        themeNews: "Notícias", themeMusic: "Música", themeTalk: "Conversa", themeSports: "Esportes",
+        themeCulture: "Cultura", themePodcast: "Podcast", themeEducation: "Educação",
+        themeComedy: "Comédia", themeReligion: "Religião",
+        search: "Buscar", results: "Resultados", favorites: "Favoritos",
+        searching: "Buscando...", searchError: "Erro ao buscar emissoras.",
+        loadError: "Erro ao carregar emissoras.", noStations: "Nenhuma emissora encontrada.",
+        noFavorites: "Você ainda não tem emissoras favoritas.",
+        selectedStation: "Emissora selecionada", previous: "Emissora anterior", next: "Próxima emissora",
+        reconnect: "Reconectar", addFavorite: "Adicionar aos favoritos", inFavorites: "Nos favoritos",
+        favorite: "Favorito", removeFavorite: "Remover dos favoritos", playStation: "Reproduzir",
+        playing: "Reproduzindo", paused: "Pausado", stopped: "Parado", loading: "Carregando...",
+        playError: "Não foi possível reproduzir esta emissora. Tente reconectar ou outra emissora.",
+        insecure: "Esta emissora usa um protocolo inseguro e não pode ser reproduzida.",
+        iosTitle: "Adicionar à tela de início",
+        iosStep1: "Toque no botão Compartilhar na barra inferior do Safari.",
+        iosStep2: "Role para baixo e toque em «Adicionar à tela de início».",
+        iosStep3: "Toque em «Adicionar» no canto superior direito.",
+        understood: "Entendi"
+    }
+};
+
+const $ = (id) => document.getElementById(id);
+const countrySelect = $("country");
+const languageSelect = $("language");
+const themeSelect = $("theme");
+const keywordInput = $("keyword");
+const searchForm = $("searchForm");
+const resultsContainer = $("results");
+const favoritesContainer = $("favorites");
+const audioPlayer = $("audioPlayer");
+const playerContainer = $("player-container");
+const currentStationText = $("current-station");
+const playerStatus = $("player-status");
+const favBtn = $("favBtn");
+const reconnectBtn = $("reconnectBtn");
+const installBtn = $("installBtn");
+const iosInstallBtn = $("iosInstallBtn");
+const uiLanguageSelect = $("uiLanguage");
+const prevBtn = $("prevBtn");
+const nextBtn = $("nextBtn");
 const tabs = document.querySelectorAll(".tab");
 
+let uiLang = "es";
 let currentStation = null;
 let deferredPrompt = null;
 let reconnectTimeout = null;
 let isReconnecting = false;
-let currentStationList = [];
+let userStopped = false;
+let statusKey = "";
+let countriesData = [];
+let languagesData = [];
+let lastResults = null;
+let searchAbort = null;
+
+// Cola explícita: anterior/siguiente sigue la lista abierta al elegir la emisora.
+const queues = { results: [], favorites: [] };
+let activeQueueName = "results";
 let currentStationIndex = -1;
 
-// ====== SEGURIDAD: SANITIZAR TEXTO ======
-function sanitize(text) {
-    if (!text) return "—";
-    const div = document.createElement("div");
-    div.textContent = text;
-    return div.innerHTML;
+function t(key) {
+    return (I18N[uiLang] && I18N[uiLang][key]) || I18N.es[key] || key;
 }
 
-// ====== SEGURIDAD: VALIDAR URL ======
+function detectLanguage() {
+    try {
+        const saved = localStorage.getItem(LANG_KEY);
+        if (SUPPORTED_LANGS.includes(saved)) return saved;
+    } catch (e) { /* almacenamiento no disponible */ }
+    const candidates = navigator.languages && navigator.languages.length
+        ? navigator.languages
+        : [navigator.language || "es"];
+    for (const candidate of candidates) {
+        const base = String(candidate).toLowerCase().split("-")[0];
+        if (SUPPORTED_LANGS.includes(base)) return base;
+    }
+    return "en";
+}
+
+function displayName(type, code, fallback) {
+    if (!code) return fallback || "";
+    try {
+        const names = new Intl.DisplayNames([uiLang], { type });
+        return names.of(String(code).toUpperCase()) || fallback || code;
+    } catch (e) {
+        return fallback || code;
+    }
+}
+
+function localizedCountry(station) {
+    return displayName("region", station.countrycode, station.country || "");
+}
+
+function localizedStationLanguages(station) {
+    if (!station.language) return "";
+    return String(station.language).split(",").map((raw) => {
+        const name = raw.trim();
+        const match = languagesData.find((l) => l.name && l.name.toLowerCase() === name.toLowerCase());
+        if (match && match.iso_639) {
+            const localized = displayName("language", match.iso_639, name);
+            return localized.charAt(0).toUpperCase() + localized.slice(1);
+        }
+        return name;
+    }).filter(Boolean).join(", ");
+}
+
+function stationId(station) {
+    return station.stationuuid || station.url_resolved || station.url || "";
+}
+
 function isSecureUrl(url) {
     try {
         const parsed = new URL(url);
         return parsed.protocol === "https:" || parsed.protocol === "http:";
-    } catch {
+    } catch (e) {
         return false;
     }
 }
 
-// ====== CARGA DE LISTAS COMPLETAS ======
+function setStatus(key) {
+    statusKey = key;
+    playerStatus.textContent = key ? t(key) : "";
+}
+
+function applyLanguage(lang, save) {
+    uiLang = SUPPORTED_LANGS.includes(lang) ? lang : "en";
+    document.documentElement.lang = uiLang;
+    document.documentElement.dir = "ltr";
+    document.title = "Radio Minimalista";
+    uiLanguageSelect.value = uiLang;
+    if (save) {
+        try { localStorage.setItem(LANG_KEY, uiLang); } catch (e) { /* sin persistencia */ }
+    }
+    document.querySelectorAll("[data-i18n]").forEach((el) => {
+        el.textContent = t(el.dataset.i18n);
+    });
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((el) => {
+        el.placeholder = t(el.dataset.i18nPlaceholder);
+    });
+    prevBtn.setAttribute("aria-label", t("previous"));
+    prevBtn.title = t("previous");
+    nextBtn.setAttribute("aria-label", t("next"));
+    nextBtn.title = t("next");
+    renderCountryOptions();
+    renderLanguageOptions();
+    if (lastResults) renderStations(lastResults);
+    renderFavorites();
+    if (currentStation) {
+        currentStationText.textContent = currentStation.name || t("selectedStation");
+        updateFavButton();
+        updateMediaSession();
+    }
+    if (statusKey) playerStatus.textContent = t(statusKey);
+}
+
+uiLanguageSelect.addEventListener("change", () => applyLanguage(uiLanguageSelect.value, true));
+
+// ====== LISTAS DE PAÍSES E IDIOMAS ======
+function renderCountryOptions() {
+    const selected = countrySelect.value;
+    countrySelect.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = t("allCountries");
+    countrySelect.appendChild(all);
+    const sorted = [...countriesData].sort((a, b) =>
+        displayName("region", a.iso_3166_1, a.name)
+            .localeCompare(displayName("region", b.iso_3166_1, b.name), uiLang));
+    sorted.forEach((c) => {
+        const opt = document.createElement("option");
+        opt.value = c.name;
+        opt.textContent = `${displayName("region", c.iso_3166_1, c.name)} (${c.stationcount})`;
+        countrySelect.appendChild(opt);
+    });
+    countrySelect.value = selected;
+}
+
+function renderLanguageOptions() {
+    const selected = languageSelect.value;
+    languageSelect.innerHTML = "";
+    const all = document.createElement("option");
+    all.value = "";
+    all.textContent = t("allLanguages");
+    languageSelect.appendChild(all);
+    const sorted = [...languagesData].sort((a, b) =>
+        displayName("language", a.iso_639, a.name)
+            .localeCompare(displayName("language", b.iso_639, b.name), uiLang));
+    sorted.forEach((l) => {
+        const opt = document.createElement("option");
+        opt.value = l.name;
+        const label = displayName("language", l.iso_639, l.name);
+        opt.textContent = `${label.charAt(0).toUpperCase() + label.slice(1)} (${l.stationcount})`;
+        languageSelect.appendChild(opt);
+    });
+    languageSelect.value = selected;
+}
+
 async function loadCountries() {
     try {
         const res = await fetch(`${API_BASE}/countries?order=name&reverse=false&hidebroken=true&limit=1000`);
         const data = await res.json();
-        data.forEach(c => {
-            if (!c.name) return;
-            const opt = document.createElement("option");
-            opt.value = c.name;
-            opt.textContent = `${c.name} (${c.stationcount})`;
-            countrySelect.appendChild(opt);
-        });
-    } catch (e) { 
-        console.error("Error países:", e); 
-    }
+        countriesData = Array.isArray(data) ? data.filter((c) => c.name) : [];
+        renderCountryOptions();
+    } catch (e) { console.error("Countries error:", e); }
 }
 
 async function loadLanguages() {
     try {
         const res = await fetch(`${API_BASE}/languages?order=name&reverse=false&hidebroken=true&limit=1000`);
         const data = await res.json();
-        data.forEach(l => {
-            if (!l.name) return;
-            const opt = document.createElement("option");
-            opt.value = l.name;
-            opt.textContent = `${l.name} (${l.stationcount})`;
-            languageSelect.appendChild(opt);
-        });
-    } catch (e) { 
-        console.error("Error idiomas:", e); 
-    }
+        languagesData = Array.isArray(data) ? data.filter((l) => l.name) : [];
+        renderLanguageOptions();
+        if (lastResults) renderStations(lastResults);
+        renderFavorites();
+    } catch (e) { console.error("Languages error:", e); }
 }
 
-// ====== BÚSQUEDA FLEXIBLE ======
+// ====== BÚSQUEDA Y TARJETAS ======
 async function searchStations(event) {
     event.preventDefault();
-    resultsContainer.innerHTML = "<p>Buscando...</p>";
+    resultsContainer.innerHTML = "";
+    const loading = document.createElement("p");
+    loading.textContent = t("searching");
+    resultsContainer.appendChild(loading);
     switchTab("results");
 
     const params = new URLSearchParams();
-    const country = countrySelect.value;
-    const language = languageSelect.value;
-    const theme = themeSelect.value;
-    const keyword = keywordInput.value.trim();
-
-    if (country) params.append("country", country);
-    if (language) params.append("language", language);
-    if (theme) params.append("tag", theme);
-    if (keyword) params.append("name", keyword);
-
+    if (countrySelect.value) params.append("country", countrySelect.value);
+    if (languageSelect.value) params.append("language", languageSelect.value);
+    if (themeSelect.value) params.append("tag", themeSelect.value);
+    if (keywordInput.value.trim()) params.append("name", keywordInput.value.trim());
     params.append("limit", "50");
     params.append("order", "clickcount");
     params.append("reverse", "true");
     params.append("hidebroken", "true");
 
+    if (searchAbort) searchAbort.abort();
+    searchAbort = "AbortController" in window ? new AbortController() : null;
     try {
-        const res = await fetch(`${API_BASE}/stations/search?${params.toString()}`);
+        const res = await fetch(`${API_BASE}/stations/search?${params.toString()}`,
+            searchAbort ? { signal: searchAbort.signal } : undefined);
         const stations = await res.json();
-        renderStations(stations, resultsContainer);
+        lastResults = Array.isArray(stations) ? stations : null;
+        renderStations(stations);
     } catch (e) {
-        resultsContainer.innerHTML = "<p>Error al buscar estaciones.</p>";
+        if (e && e.name === "AbortError") return;
+        resultsContainer.innerHTML = "";
+        const error = document.createElement("p");
+        error.textContent = t("searchError");
+        resultsContainer.appendChild(error);
     }
 }
 
-function renderStations(stations, container) {
-    if (!stations || !Array.isArray(stations)) {
-        container.innerHTML = "<p>Error al cargar estaciones.</p>";
-        return;
-    }
-    currentStationList = stations;
-    container.innerHTML = "";
-    if (stations.length === 0) {
-        container.innerHTML = "<p>No se encontraron estaciones.</p>";
-        return;
-    }
+function stationCard(station, source) {
     const favs = getFavorites();
-    stations.forEach(station => {
-        const isFav = favs.some(f => f.url_resolved === station.url_resolved);
-        const card = document.createElement("div");
-        card.className = "station-card";
-        card.innerHTML = `
-            <button class="fav-toggle" title="Favorito">${isFav ? "⭐" : "☆"}</button>
-            <h3>${sanitize(station.name)}</h3>
-            <p>${sanitize(station.country)} | ${sanitize(station.language)} | ${sanitize(station.tags)}</p>
-        `;
-        card.querySelector(".fav-toggle").addEventListener("click", (e) => {
-            e.stopPropagation();
-            toggleFavorite(station);
-            renderStations(stations, container);
-            renderFavorites();
-        });
-        card.addEventListener("click", () => playStation(station));
-        container.appendChild(card);
+    const isFav = favs.some((f) => stationId(f) === stationId(station));
+    const card = document.createElement("article");
+    card.className = "station-card" +
+        (currentStation && stationId(currentStation) === stationId(station) ? " playing" : "");
+
+    const main = document.createElement("button");
+    main.type = "button";
+    main.className = "station-main";
+    main.setAttribute("aria-label", `${t("playStation")}: ${station.name || ""}`);
+    const name = document.createElement("span");
+    name.className = "station-name";
+    name.textContent = station.name || "—";
+    const meta = document.createElement("span");
+    meta.className = "station-meta";
+    meta.textContent = [localizedCountry(station), localizedStationLanguages(station), station.tags]
+        .filter(Boolean).join(" | ");
+    main.append(name, meta);
+    main.addEventListener("click", () => playStation(station, source));
+
+    const favToggle = document.createElement("button");
+    favToggle.type = "button";
+    favToggle.className = "fav-toggle";
+    favToggle.textContent = isFav ? "★" : "☆";
+    favToggle.title = isFav ? t("removeFavorite") : t("addFavorite");
+    favToggle.setAttribute("aria-label", `${favToggle.title}: ${station.name || ""}`);
+    favToggle.setAttribute("aria-pressed", String(isFav));
+    favToggle.addEventListener("click", () => {
+        toggleFavorite(station);
+        if (lastResults) renderStations(lastResults);
+        renderFavorites();
     });
+
+    card.append(main, favToggle);
+    return card;
 }
 
-// ====== REPRODUCTOR Y NAVEGACIÓN ======
-function playStation(station) {
-    if (!station || !station.url_resolved) {
-        console.error("Estación inválida");
+function renderStations(stations) {
+    resultsContainer.innerHTML = "";
+    if (!stations || !Array.isArray(stations)) {
+        const error = document.createElement("p");
+        error.textContent = t("loadError");
+        resultsContainer.appendChild(error);
         return;
     }
+    queues.results = stations;
+    if (stations.length === 0) {
+        const empty = document.createElement("p");
+        empty.textContent = t("noStations");
+        resultsContainer.appendChild(empty);
+        return;
+    }
+    stations.forEach((station) => resultsContainer.appendChild(stationCard(station, "results")));
+}
+
+// ====== REPRODUCTOR, COLA Y MEDIA SESSION ======
+function syncQueueIndex() {
+    const queue = queues[activeQueueName] || [];
+    currentStationIndex = currentStation
+        ? queue.findIndex((s) => stationId(s) === stationId(currentStation))
+        : -1;
+}
+
+function playStation(station, source) {
+    if (!station || !station.url_resolved) return;
     if (!isSecureUrl(station.url_resolved)) {
-        alert("Esta emisora usa un protocolo inseguro y no se puede reproducir.");
+        setStatus("insecure");
+        playerContainer.classList.remove("hidden");
         return;
     }
+    if (source && queues[source]) activeQueueName = source;
     currentStation = station;
-    currentStationIndex = currentStationList.findIndex(s => s.url_resolved === station.url_resolved);
-    
-    currentStationText.textContent = `Reproduciendo: ${sanitize(station.name)}`;
+    syncQueueIndex();
+    userStopped = false;
+    currentStationText.textContent = station.name || t("selectedStation");
+    setStatus("loading");
     audioPlayer.src = station.url_resolved;
     playerContainer.classList.remove("hidden");
     reconnectBtn.classList.add("hidden");
     updateFavButton();
-    
-    if (reconnectTimeout) {
-        clearTimeout(reconnectTimeout);
-        reconnectTimeout = null;
-    }
-    
-    audioPlayer.play().catch(error => {
-        console.error("Error al reproducir:", error);
+    updateMediaSession();
+    if (reconnectTimeout) { clearTimeout(reconnectTimeout); reconnectTimeout = null; }
+    audioPlayer.play().catch((error) => {
+        console.error("Play error:", error);
+        setStatus("playError");
         showReconnectButton();
+    });
+    if (lastResults) renderStations(lastResults);
+    renderFavorites();
+}
+
+function stepStation(delta) {
+    const queue = queues[activeQueueName] || [];
+    if (queue.length === 0) return;
+    syncQueueIndex();
+    const nextIndex = currentStationIndex < 0
+        ? (delta > 0 ? 0 : queue.length - 1)
+        : (currentStationIndex + delta + queue.length) % queue.length;
+    playStation(queue[nextIndex], activeQueueName);
+}
+
+function playNext() { stepStation(1); }
+function playPrevious() { stepStation(-1); }
+
+prevBtn.addEventListener("click", playPrevious);
+nextBtn.addEventListener("click", playNext);
+
+function updateMediaSession() {
+    if (!("mediaSession" in navigator) || !currentStation) return;
+    const artwork = [];
+    if (currentStation.favicon && isSecureUrl(currentStation.favicon)) {
+        artwork.push({ src: currentStation.favicon, sizes: "512x512" });
+    }
+    artwork.push({
+        src: new URL("icon-512.png", window.location.href).href,
+        sizes: "512x512",
+        type: "image/png"
+    });
+    try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title: currentStation.name || "Radio Minimalista",
+            artist: [localizedCountry(currentStation), localizedStationLanguages(currentStation)]
+                .filter(Boolean).join(" · ") || "Radio Minimalista",
+            album: "Radio Minimalista",
+            artwork
+        });
+    } catch (e) { /* MediaMetadata no disponible */ }
+}
+
+function setupMediaSession() {
+    if (!("mediaSession" in navigator)) return;
+    const handlers = {
+        play: () => {
+            if (!currentStation) return;
+            userStopped = false;
+            if (!audioPlayer.src) audioPlayer.src = currentStation.url_resolved;
+            audioPlayer.play().catch(() => showReconnectButton());
+        },
+        pause: () => audioPlayer.pause(),
+        stop: () => {
+            userStopped = true;
+            audioPlayer.pause();
+            audioPlayer.removeAttribute("src");
+            audioPlayer.load();
+            setStatus("stopped");
+            try { navigator.mediaSession.playbackState = "none"; } catch (e) { /* noop */ }
+        },
+        previoustrack: playPrevious,
+        nexttrack: playNext
+    };
+    Object.entries(handlers).forEach(([action, handler]) => {
+        try { navigator.mediaSession.setActionHandler(action, handler); }
+        catch (e) { /* acción no soportada en este navegador */ }
     });
 }
 
-function playNext() {
-    if (currentStationList.length === 0) return;
-    currentStationIndex = (currentStationIndex + 1) % currentStationList.length;
-    playStation(currentStationList[currentStationIndex]);
+function setPlaybackState(state) {
+    if (!("mediaSession" in navigator)) return;
+    try { navigator.mediaSession.playbackState = state; } catch (e) { /* noop */ }
 }
 
-function playPrevious() {
-    if (currentStationList.length === 0) return;
-    currentStationIndex = (currentStationIndex - 1 + currentStationList.length) % currentStationList.length;
-    playStation(currentStationList[currentStationIndex]);
-}
-
-// VERIFICACIÓN DE ELEMENTOS ANTES DE AGREGAR EVENT LISTENERS
-const prevBtn = document.getElementById("prevBtn");
-const nextBtn = document.getElementById("nextBtn");
-
-if (prevBtn) {
-    prevBtn.addEventListener("click", playPrevious);
-} else {
-    console.warn("Botón prevBtn no encontrado en el DOM");
-}
-
-if (nextBtn) {
-    nextBtn.addEventListener("click", playNext);
-} else {
-    console.warn("Botón nextBtn no encontrado en el DOM");
-}
-
-// Eventos de audio para iOS
-audioPlayer.addEventListener("stalled", () => { 
-    console.log("Audio stalled"); 
-    scheduleReconnect(); 
+audioPlayer.addEventListener("playing", () => {
+    isReconnecting = false;
+    reconnectBtn.classList.add("hidden");
+    setStatus("playing");
+    setPlaybackState("playing");
+    updateMediaSession();
 });
-
-audioPlayer.addEventListener("waiting", () => { 
-    console.log("Audio waiting"); 
-    scheduleReconnect(); 
-});
-
-audioPlayer.addEventListener("error", (e) => { 
-    console.error("Audio error:", e); 
-    showReconnectButton(); 
-});
-
 audioPlayer.addEventListener("pause", () => {
-    if (currentStation && !audioPlayer.ended && !audioPlayer.paused) {
+    if (!userStopped) setStatus("paused");
+    setPlaybackState(userStopped ? "none" : "paused");
+});
+audioPlayer.addEventListener("waiting", () => {
+    if (!audioPlayer.paused && !userStopped) {
+        setStatus("loading");
         scheduleReconnect();
     }
 });
+audioPlayer.addEventListener("stalled", () => {
+    if (!audioPlayer.paused && !userStopped) scheduleReconnect();
+});
+audioPlayer.addEventListener("error", () => {
+    if (!currentStation || userStopped) return;
+    setStatus("playError");
+    showReconnectButton();
+});
 
 function scheduleReconnect() {
-    if (isReconnecting || !currentStation) return;
+    if (isReconnecting || !currentStation || userStopped) return;
     if (reconnectTimeout) clearTimeout(reconnectTimeout);
-    reconnectTimeout = setTimeout(() => { 
-        reconnectAudio(); 
-    }, 3000);
+    reconnectTimeout = setTimeout(reconnectAudio, 10000);
 }
 
 function reconnectAudio() {
     if (!currentStation) return;
     isReconnecting = true;
-    console.log("Intentando reconectar...");
-    const currentSrc = audioPlayer.src;
-    audioPlayer.src = "";
-    audioPlayer.src = currentSrc;
+    userStopped = false;
+    setStatus("loading");
+    audioPlayer.src = currentStation.url_resolved;
     audioPlayer.play().then(() => {
-        console.log("Reconexión exitosa");
         reconnectBtn.classList.add("hidden");
         isReconnecting = false;
-    }).catch(error => {
-        console.error("Error en reconexión:", error);
+    }).catch(() => {
+        setStatus("playError");
         showReconnectButton();
         isReconnecting = false;
     });
 }
 
-function showReconnectButton() {
-    reconnectBtn.classList.remove("hidden");
-}
-
-reconnectBtn.addEventListener("click", () => { 
-    reconnectAudio(); 
-});
+function showReconnectButton() { reconnectBtn.classList.remove("hidden"); }
+reconnectBtn.addEventListener("click", reconnectAudio);
 
 // ====== FAVORITOS ======
 function getFavorites() {
-    try { 
-        return JSON.parse(localStorage.getItem(FAV_KEY)) || []; 
-    } catch { 
-        return []; 
-    }
+    try {
+        const favs = JSON.parse(localStorage.getItem(FAV_KEY));
+        return Array.isArray(favs) ? favs : [];
+    } catch (e) { return []; }
 }
 
 function saveFavorites(favs) {
-    localStorage.setItem(FAV_KEY, JSON.stringify(favs));
+    try { localStorage.setItem(FAV_KEY, JSON.stringify(favs)); } catch (e) { /* sin persistencia */ }
 }
 
 function toggleFavorite(station) {
     const favs = getFavorites();
-    const idx = favs.findIndex(f => f.url_resolved === station.url_resolved);
+    const idx = favs.findIndex((f) => stationId(f) === stationId(station));
     if (idx >= 0) {
         favs.splice(idx, 1);
     } else {
         favs.push({
+            stationuuid: station.stationuuid || "",
             name: station.name,
             country: station.country,
+            countrycode: station.countrycode || "",
             language: station.language,
             tags: station.tags,
+            favicon: station.favicon || "",
+            codec: station.codec || "",
+            bitrate: station.bitrate || 0,
+            homepage: station.homepage || "",
             url_resolved: station.url_resolved
         });
     }
     saveFavorites(favs);
-    if (currentStation && currentStation.url_resolved === station.url_resolved) {
-        updateFavButton();
-    }
+    queues.favorites = favs;
+    if (activeQueueName === "favorites") syncQueueIndex();
+    if (currentStation && stationId(currentStation) === stationId(station)) updateFavButton();
 }
 
 function updateFavButton() {
     if (!currentStation) return;
-    const isFav = getFavorites().some(f => f.url_resolved === currentStation.url_resolved);
+    const isFav = getFavorites().some((f) => stationId(f) === stationId(currentStation));
     favBtn.classList.remove("hidden");
-    favBtn.textContent = isFav ? "⭐ En favoritos" : "☆ Añadir a favoritos";
+    favBtn.textContent = `${isFav ? "★" : "☆"} ${isFav ? t("inFavorites") : t("addFavorite")}`;
     favBtn.classList.toggle("is-fav", isFav);
+    favBtn.setAttribute("aria-pressed", String(isFav));
 }
 
 function renderFavorites() {
     const favs = getFavorites();
-    currentStationList = favs;
+    queues.favorites = favs;
+    favoritesContainer.innerHTML = "";
     if (favs.length === 0) {
-        favoritesContainer.innerHTML = "<p>Aún no tienes emisoras favoritas.</p>";
+        const empty = document.createElement("p");
+        empty.textContent = t("noFavorites");
+        favoritesContainer.appendChild(empty);
         return;
     }
-    favoritesContainer.innerHTML = "";
-    favs.forEach(station => {
-        const card = document.createElement("div");
-        card.className = "station-card";
-        card.innerHTML = `
-            <button class="fav-toggle" title="Eliminar">⭐</button>
-            <h3>${sanitize(station.name)}</h3>
-            <p>${sanitize(station.country)} | ${sanitize(station.language)} | ${sanitize(station.tags)}</p>
-        `;
-        card.querySelector(".fav-toggle").addEventListener("click", (e) => {
-            e.stopPropagation();
-            toggleFavorite(station);
-            renderFavorites();
-        });
-        card.addEventListener("click", () => playStation(station));
-        favoritesContainer.appendChild(card);
-    });
+    favs.forEach((station) => favoritesContainer.appendChild(stationCard(station, "favorites")));
 }
 
-// ====== PESTAÑAS ======
-tabs.forEach(tab => {
-    tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+favBtn.addEventListener("click", () => {
+    if (!currentStation) return;
+    toggleFavorite(currentStation);
+    updateFavButton();
+    if (lastResults) renderStations(lastResults);
+    renderFavorites();
 });
 
+// ====== PESTAÑAS ======
 function switchTab(name) {
-    tabs.forEach(t => t.classList.toggle("active", t.dataset.tab === name));
+    tabs.forEach((tab) => {
+        const active = tab.dataset.tab === name;
+        tab.classList.toggle("active", active);
+        tab.setAttribute("aria-pressed", String(active));
+    });
     resultsContainer.classList.toggle("hidden", name !== "results");
     favoritesContainer.classList.toggle("hidden", name !== "favorites");
     if (name === "favorites") renderFavorites();
 }
+tabs.forEach((tab) => tab.addEventListener("click", () => switchTab(tab.dataset.tab)));
 
 // ====== PWA / INSTALACIÓN ======
 window.addEventListener("beforeinstallprompt", (e) => {
@@ -351,43 +673,38 @@ window.addEventListener("appinstalled", () => {
     iosInstallBtn.classList.add("hidden");
 });
 
-const iosModal = document.getElementById("iosModal");
-const closeModal = document.getElementById("closeModal");
-
-const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream;
-const isStandalone = window.matchMedia("(display-mode: standalone)").matches;
+const iosModal = $("iosModal");
+const closeModal = $("closeModal");
+const isIOS = (/iPad|iPhone|iPod/.test(navigator.userAgent) && !window.MSStream) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const isStandalone = window.matchMedia("(display-mode: standalone)").matches ||
+    window.navigator.standalone === true;
 
 if (isIOS && !isStandalone) {
     iosInstallBtn.classList.remove("hidden");
-    iosInstallBtn.addEventListener("click", () => { 
-        iosModal.classList.remove("hidden"); 
+    iosInstallBtn.addEventListener("click", () => {
+        iosModal.classList.remove("hidden");
+        closeModal.focus();
     });
 }
 
-if (closeModal) {
-    closeModal.addEventListener("click", () => { 
-        iosModal.classList.add("hidden"); 
-    });
+function closeIosModal() {
+    iosModal.classList.add("hidden");
+    iosInstallBtn.focus();
 }
+closeModal.addEventListener("click", closeIosModal);
+iosModal.addEventListener("click", (e) => { if (e.target === iosModal) closeIosModal(); });
+document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !iosModal.classList.contains("hidden")) closeIosModal();
+});
 
-if (iosModal) {
-    iosModal.addEventListener("click", (e) => {
-        if (e.target === iosModal) { 
-            iosModal.classList.add("hidden"); 
-        }
-    });
-}
-
-// ====== SERVICE WORKER ======
 if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("sw.js").catch(e => console.error("SW error:", e));
+    navigator.serviceWorker.register("sw.js").catch((e) => console.error("SW error:", e));
 }
 
 // ====== INICIALIZACIÓN ======
+setupMediaSession();
+applyLanguage(detectLanguage(), false);
 loadCountries();
 loadLanguages();
 searchForm.addEventListener("submit", searchStations);
-favBtn.addEventListener("click", () => { 
-    if (currentStation) toggleFavorite(currentStation); 
-    updateFavButton(); 
-});
