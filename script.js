@@ -192,21 +192,16 @@ let stablePlayingTimer = null;
 // reintentamos una vez con cautela y cedemos si nos vuelven a pausar.
 let hiddenSince = (typeof document !== "undefined" && document.hidden) ? Date.now() : 0;
 let audioSessionWatchTimer = null;
-// Iteración 4 (Android): Chrome puede NO pausar el <audio> cuando
-// YouTube/WhatsApp pide el foco; es la otra app la que se pausa porque
-// la radio retiene AUDIOFOCUS_GAIN. Sin evento "pause" no hay señal que
-// esperar: al ocultarse la página cedemos nosotros (con una gracia
-// corta por si el usuario vuelve enseguida). La única excepción es un
-// play explícito en fondo (pantalla bloqueada/Bluetooth): eso es
-// intención clara de seguir escuchando en segundo plano. En iOS no se
-// aplica: allí audioSession ya resuelve y funciona bien.
-const APP_VERSION = "v6";
-const isAndroid = /Android/i.test(
-    (typeof navigator !== "undefined" && navigator.userAgent) || "");
-const ANDROID_HIDDEN_YIELD_MS = 1500;
+// Iteración 5 (decisión de Juan Mauricio): en Android la radio sigue
+// en segundo plano siempre. Al cambiar de app o bloquear la pantalla
+// NO cedemos por ocultarse la página. Solo si el sistema sí nos pausa
+// (otra app/llamada toma el audio) aplicamos reintentos mínimos y
+// cedemos rápido ante una re-pausa. Si el sistema no nos pausa
+// (p. ej. Brave/video lite), la radio seguirá en fondo: es el
+// compromiso aceptado para no perder la escucha en segundo plano.
+// En iOS se conserva audioSession, que ya funciona bien.
+const APP_VERSION = "v7";
 const MANUAL_PAUSE_RELOAD_MS = 15000;
-let backgroundExplicit = false;
-let hiddenYieldTimer = null;
 let pausedByUserAt = 0;
 let internalPauseReason = null; // "yield" | "reload": pausa nuestra, no del sistema
 let resumeInFlightGeneration = 0;
@@ -498,8 +493,6 @@ function playStation(station, source) {
     playbackIntent = "playing";
     interruptedAt = 0;
     pausedByUserAt = 0;
-    if (!document.hidden) backgroundExplicit = false;
-    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -527,9 +520,6 @@ function playStation(station, source) {
 }
 
 function stepStation(delta) {
-    // Anterior/siguiente con la página oculta = gesto Bluetooth/bloqueo:
-    // intención explícita de escuchar en fondo, no ceder al ocultarse.
-    if (document.hidden) backgroundExplicit = true;
     const queue = queues[activeQueueName] || [];
     if (queue.length === 0) return;
     syncQueueIndex();
@@ -570,17 +560,15 @@ function updateMediaSession() {
 function setupMediaSession() {
     if (!("mediaSession" in navigator)) return;
     const handlers = {
-        play: () => playByUser({ backgroundExplicit: document.hidden }),
+        play: () => playByUser(),
         pause: () => pauseByUser(),
         stop: () => {
             userStopped = true;
             playbackIntent = "stopped";
             interruptedAt = 0;
             pausedByUserAt = 0;
-            backgroundExplicit = false;
             playbackGeneration += 1;
             clearResumeTimer();
-            clearHiddenYieldTimer();
             audioPlayer.pause();
             audioPlayer.removeAttribute("src");
             audioPlayer.load();
@@ -604,27 +592,6 @@ function setPlaybackState(state) {
 
 function clearResumeTimer() {
     if (reconnectTimeout) { clearTimeout(reconnectTimeout); reconnectTimeout = null; }
-}
-
-function clearHiddenYieldTimer() {
-    if (hiddenYieldTimer) { clearTimeout(hiddenYieldTimer); hiddenYieldTimer = null; }
-}
-
-function scheduleAndroidHiddenYield() {
-    // Solo Android: si la página se oculta sonando y nadie pidió seguir
-    // en fondo, ceder tras una gracia corta. Así YouTube Shorts y los
-    // estados de WhatsApp recuperan el foco sin que llegue (o no) un
-    // evento "pause". Si el usuario vuelve antes, no pasa nada.
-    if (!isAndroid || backgroundExplicit || hiddenYieldTimer) return;
-    if (playbackIntent !== "playing" || userStopped || yieldingToOtherAudio) return;
-    if (audioPlayer.paused) return; // el sistema ya pausó: manda esa lógica
-    hiddenYieldTimer = setTimeout(() => {
-        hiddenYieldTimer = null;
-        if (!document.hidden || backgroundExplicit) return;
-        if (playbackIntent !== "playing" || userStopped || yieldingToOtherAudio) return;
-        if (audioPlayer.paused) return;
-        yieldToOtherAudio(true);
-    }, ANDROID_HIDDEN_YIELD_MS);
 }
 
 function manualPauseWasLong() {
@@ -651,8 +618,6 @@ function pauseByUser() {
     playbackIntent = "paused";
     interruptedAt = 0;
     pausedByUserAt = Date.now();
-    backgroundExplicit = false;
-    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -672,10 +637,6 @@ function playByUser(options) {
     const opts = options || {};
     userStopped = false;
     playbackIntent = "playing";
-    // Play desde pantalla bloqueada/Bluetooth con la página oculta:
-    // seguir en fondo es intención explícita; no ceder al ocultarse.
-    backgroundExplicit = Boolean(opts.backgroundExplicit);
-    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -752,7 +713,6 @@ function yieldToOtherAudio(pauseElement) {
     yieldingToOtherAudio = true;
     if (!interruptedAt) interruptedAt = Date.now();
     clearResumeTimer();
-    clearHiddenYieldTimer();
     if (pauseElement && !audioPlayer.paused) {
         internalPauseReason = "yield";
         audioPlayer.pause();
@@ -927,11 +887,7 @@ function resumeAfterReturn() {
     // Volver a la app, recuperar foco o recuperar red: nueva oportunidad.
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
     if (yieldingToOtherAudio && document.hidden) return; // otra app sigue mandando
-    if (!document.hidden) {
-        hiddenSince = 0;
-        backgroundExplicit = false;
-        clearHiddenYieldTimer();
-    }
+    if (!document.hidden) hiddenSince = 0;
     if (!audioPlayer.paused && !interruptedAt && !yieldingToOtherAudio) return;
     resumeAttempts = 0;
     quickPauseCount = 0;
@@ -1081,16 +1037,13 @@ audioPlayer.addEventListener("error", () => {
 document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
         hiddenSince = 0;
-        backgroundExplicit = false;
-        clearHiddenYieldTimer();
         stopAudioSessionWatch();
         resumeAfterReturn();
     } else {
+        // Ocultarse no cede: la radio sigue en segundo plano (Android)
+        // y en iOS manda audioSession. Solo registramos desde cuándo.
         if (!hiddenSince) hiddenSince = Date.now();
         startAudioSessionWatch();
-        // Android: ceder al ocultarse sonando (salvo play explícito en
-        // fondo). iOS: no, audioSession ya cede sin romper el fondo.
-        scheduleAndroidHiddenYield();
         if (quickPauseCount >= 1 && playbackIntent === "playing" && audioPlayer.paused) {
             yieldToOtherAudio();
         }
@@ -1099,7 +1052,6 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
     if (!hiddenSince) hiddenSince = Date.now();
     startAudioSessionWatch();
-    scheduleAndroidHiddenYield();
 });
 window.addEventListener("focus", resumeAfterReturn);
 window.addEventListener("pageshow", resumeAfterReturn);
@@ -1111,8 +1063,6 @@ function reconnectAudio() {
     userStopped = false;
     playbackIntent = "playing";
     pausedByUserAt = 0;
-    backgroundExplicit = false;
-    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
