@@ -159,6 +159,7 @@ const prevBtn = $("prevBtn");
 const playPauseBtn = $("playPauseBtn");
 const volumeControl = $("volumeControl");
 const nextBtn = $("nextBtn");
+const appVersion = $("appVersion");
 const tabs = document.querySelectorAll(".tab");
 
 let uiLang = "es";
@@ -182,7 +183,6 @@ let lastPlayingAt = 0;
 let quickPauseCount = 0;
 let systemPauseTimes = [];
 let yieldingToOtherAudio = false;
-let yieldPauseInProgress = false;
 let stablePlayingTimer = null;
 // Iteración 3: distinguir "el usuario cambió de app" de "llamada con la
 // pantalla bloqueada". Si el sistema nos pausa poco después de ocultarse
@@ -192,6 +192,24 @@ let stablePlayingTimer = null;
 // reintentamos una vez con cautela y cedemos si nos vuelven a pausar.
 let hiddenSince = (typeof document !== "undefined" && document.hidden) ? Date.now() : 0;
 let audioSessionWatchTimer = null;
+// Iteración 4 (Android): Chrome puede NO pausar el <audio> cuando
+// YouTube/WhatsApp pide el foco; es la otra app la que se pausa porque
+// la radio retiene AUDIOFOCUS_GAIN. Sin evento "pause" no hay señal que
+// esperar: al ocultarse la página cedemos nosotros (con una gracia
+// corta por si el usuario vuelve enseguida). La única excepción es un
+// play explícito en fondo (pantalla bloqueada/Bluetooth): eso es
+// intención clara de seguir escuchando en segundo plano. En iOS no se
+// aplica: allí audioSession ya resuelve y funciona bien.
+const APP_VERSION = "v6";
+const isAndroid = /Android/i.test(
+    (typeof navigator !== "undefined" && navigator.userAgent) || "");
+const ANDROID_HIDDEN_YIELD_MS = 1500;
+const MANUAL_PAUSE_RELOAD_MS = 15000;
+let backgroundExplicit = false;
+let hiddenYieldTimer = null;
+let pausedByUserAt = 0;
+let internalPauseReason = null; // "yield" | "reload": pausa nuestra, no del sistema
+let resumeInFlightGeneration = 0;
 const APP_SWITCH_WINDOW_MS = 15000;
 const QUICK_REPAUSE_WINDOW_MS = 10000;
 const STABLE_PLAYING_MS = 20000;
@@ -479,6 +497,9 @@ function playStation(station, source) {
     userStopped = false;
     playbackIntent = "playing";
     interruptedAt = 0;
+    pausedByUserAt = 0;
+    if (!document.hidden) backgroundExplicit = false;
+    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -506,6 +527,9 @@ function playStation(station, source) {
 }
 
 function stepStation(delta) {
+    // Anterior/siguiente con la página oculta = gesto Bluetooth/bloqueo:
+    // intención explícita de escuchar en fondo, no ceder al ocultarse.
+    if (document.hidden) backgroundExplicit = true;
     const queue = queues[activeQueueName] || [];
     if (queue.length === 0) return;
     syncQueueIndex();
@@ -546,25 +570,17 @@ function updateMediaSession() {
 function setupMediaSession() {
     if (!("mediaSession" in navigator)) return;
     const handlers = {
-        play: () => {
-            if (!currentStation) return;
-            userStopped = false;
-            playbackIntent = "playing";
-            resumeAttempts = 0;
-            quickPauseCount = 0;
-            systemPauseTimes = [];
-            lastAutoResumeAt = 0;
-            yieldingToOtherAudio = false;
-            updatePlayPauseButton();
-            attemptResume({ reload: !audioPlayer.src || needsLiveReload(), manual: true });
-        },
+        play: () => playByUser({ backgroundExplicit: document.hidden }),
         pause: () => pauseByUser(),
         stop: () => {
             userStopped = true;
             playbackIntent = "stopped";
             interruptedAt = 0;
+            pausedByUserAt = 0;
+            backgroundExplicit = false;
             playbackGeneration += 1;
             clearResumeTimer();
+            clearHiddenYieldTimer();
             audioPlayer.pause();
             audioPlayer.removeAttribute("src");
             audioPlayer.load();
@@ -590,6 +606,31 @@ function clearResumeTimer() {
     if (reconnectTimeout) { clearTimeout(reconnectTimeout); reconnectTimeout = null; }
 }
 
+function clearHiddenYieldTimer() {
+    if (hiddenYieldTimer) { clearTimeout(hiddenYieldTimer); hiddenYieldTimer = null; }
+}
+
+function scheduleAndroidHiddenYield() {
+    // Solo Android: si la página se oculta sonando y nadie pidió seguir
+    // en fondo, ceder tras una gracia corta. Así YouTube Shorts y los
+    // estados de WhatsApp recuperan el foco sin que llegue (o no) un
+    // evento "pause". Si el usuario vuelve antes, no pasa nada.
+    if (!isAndroid || backgroundExplicit || hiddenYieldTimer) return;
+    if (playbackIntent !== "playing" || userStopped || yieldingToOtherAudio) return;
+    if (audioPlayer.paused) return; // el sistema ya pausó: manda esa lógica
+    hiddenYieldTimer = setTimeout(() => {
+        hiddenYieldTimer = null;
+        if (!document.hidden || backgroundExplicit) return;
+        if (playbackIntent !== "playing" || userStopped || yieldingToOtherAudio) return;
+        if (audioPlayer.paused) return;
+        yieldToOtherAudio(true);
+    }, ANDROID_HIDDEN_YIELD_MS);
+}
+
+function manualPauseWasLong() {
+    return pausedByUserAt > 0 && Date.now() - pausedByUserAt > MANUAL_PAUSE_RELOAD_MS;
+}
+
 function needsLiveReload() {
     // Tras una interrupción larga el buffer ya no es "en vivo": recargar.
     return interruptedAt > 0 && Date.now() - interruptedAt > 15000;
@@ -609,6 +650,9 @@ function pauseByUser() {
     // bloqueada y Bluetooth (Media Session). Cancela cualquier reintento.
     playbackIntent = "paused";
     interruptedAt = 0;
+    pausedByUserAt = Date.now();
+    backgroundExplicit = false;
+    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -623,10 +667,15 @@ function pauseByUser() {
     updatePlayPauseButton();
 }
 
-function playByUser() {
+function playByUser(options) {
     if (!currentStation) return;
+    const opts = options || {};
     userStopped = false;
     playbackIntent = "playing";
+    // Play desde pantalla bloqueada/Bluetooth con la página oculta:
+    // seguir en fondo es intención explícita; no ceder al ocultarse.
+    backgroundExplicit = Boolean(opts.backgroundExplicit);
+    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -636,7 +685,13 @@ function playByUser() {
     clearResumeTimer();
     reconnectBtn.classList.add("hidden");
     updatePlayPauseButton();
-    attemptResume({ reload: !audioPlayer.src || needsLiveReload(), manual: true });
+    // Pausa manual corta: reanudar suave, sin recargar ni seek (recargar
+    // sonaba extraño en iPhone). Pausa larga: el buffer ya no es directo,
+    // recargar limpiamente antes de sonar.
+    attemptResume({
+        reload: !audioPlayer.src || needsLiveReload() || manualPauseWasLong(),
+        manual: true
+    });
 }
 
 playPauseBtn.addEventListener("click", () => {
@@ -695,9 +750,11 @@ function yieldToOtherAudio(pauseElement) {
     // reproducir/reconectar. Si el sistema ni siquiera nos pausó (iPhone:
     // radio y TikTok sonando a la vez), nos pausamos nosotros.
     yieldingToOtherAudio = true;
+    if (!interruptedAt) interruptedAt = Date.now();
     clearResumeTimer();
+    clearHiddenYieldTimer();
     if (pauseElement && !audioPlayer.paused) {
-        yieldPauseInProgress = true;
+        internalPauseReason = "yield";
         audioPlayer.pause();
     }
     setStatus("waitingOtherAudio");
@@ -806,26 +863,63 @@ function attemptResume(options) {
     }
     const generation = playbackGeneration;
     const station = currentStation;
+    if (resumeInFlightGeneration === generation) return; // sin doble play
+    resumeInFlightGeneration = generation;
     isReconnecting = true;
     lastPlayAttemptAt = Date.now();
     if (!opts.manual) lastAutoResumeAt = lastPlayAttemptAt;
     resumeAttempts += 1;
     setStatus("loading");
-    if (opts.reload || !audioPlayer.src) {
-        // Recargar el stream para volver al directo, no a un buffer viejo.
-        audioPlayer.src = station.url_resolved;
-        try { audioPlayer.load(); } catch (e) { /* algunos navegadores no lo necesitan */ }
-    }
-    let playPromise;
-    try { playPromise = audioPlayer.play(); } catch (error) {
-        handlePlayFailure(error, generation);
-        return;
-    }
-    if (playPromise && typeof playPromise.catch === "function") {
-        playPromise.catch((error) => {
-            if (generation !== playbackGeneration || currentStation !== station) return;
+    const playElement = () => {
+        if (generation !== playbackGeneration || currentStation !== station ||
+            playbackIntent !== "playing" || userStopped) {
+            if (resumeInFlightGeneration === generation) resumeInFlightGeneration = 0;
+            return;
+        }
+        // Sin acelerones de "ponerse al día": velocidad normal siempre.
+        try { audioPlayer.playbackRate = 1; } catch (e) { /* noop */ }
+        let playPromise;
+        try { playPromise = audioPlayer.play(); } catch (error) {
+            if (resumeInFlightGeneration === generation) resumeInFlightGeneration = 0;
             handlePlayFailure(error, generation);
-        });
+            return;
+        }
+        if (playPromise && typeof playPromise.then === "function") {
+            playPromise.then(() => {
+                if (resumeInFlightGeneration === generation) resumeInFlightGeneration = 0;
+            }, () => { /* el catch de abajo maneja el error */ });
+        }
+        if (playPromise && typeof playPromise.catch === "function") {
+            playPromise.catch((error) => {
+                if (resumeInFlightGeneration === generation) resumeInFlightGeneration = 0;
+                if (generation !== playbackGeneration || currentStation !== station) return;
+                handlePlayFailure(error, generation);
+            });
+        }
+    };
+    if (opts.reload || !audioPlayer.src) {
+        // Recarga limpia al directo: pausar lo viejo, cargar lo nuevo y
+        // sonar solo cuando puede sonar (canplay), sin solapes ni
+        // buffer viejo. Si canplay no llega, un respaldo lo intenta.
+        if (!audioPlayer.paused) {
+            internalPauseReason = "reload";
+            audioPlayer.pause();
+        }
+        audioPlayer.src = station.url_resolved;
+        let settled = false;
+        const onCanPlay = () => {
+            if (settled) return;
+            settled = true;
+            if (typeof audioPlayer.removeEventListener === "function") {
+                audioPlayer.removeEventListener("canplay", onCanPlay);
+            }
+            playElement();
+        };
+        audioPlayer.addEventListener("canplay", onCanPlay);
+        try { audioPlayer.load(); } catch (e) { /* algunos navegadores no lo necesitan */ }
+        setTimeout(onCanPlay, 2500);
+    } else {
+        playElement();
     }
 }
 
@@ -833,7 +927,11 @@ function resumeAfterReturn() {
     // Volver a la app, recuperar foco o recuperar red: nueva oportunidad.
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
     if (yieldingToOtherAudio && document.hidden) return; // otra app sigue mandando
-    if (!document.hidden) hiddenSince = 0;
+    if (!document.hidden) {
+        hiddenSince = 0;
+        backgroundExplicit = false;
+        clearHiddenYieldTimer();
+    }
     if (!audioPlayer.paused && !interruptedAt && !yieldingToOtherAudio) return;
     resumeAttempts = 0;
     quickPauseCount = 0;
@@ -869,6 +967,8 @@ audioPlayer.addEventListener("playing", () => {
     }
     isReconnecting = false;
     interruptedAt = 0;
+    pausedByUserAt = 0;
+    resumeInFlightGeneration = 0;
     resumeAttempts = 0;
     lastPlayingAt = Date.now();
     clearResumeTimer();
@@ -889,12 +989,15 @@ audioPlayer.addEventListener("playing", () => {
     updateMediaSession();
 });
 audioPlayer.addEventListener("pause", () => {
-    if (yieldPauseInProgress) {
-        // Nos pausamos nosotros al ceder: no es una interrupción nueva.
-        yieldPauseInProgress = false;
-        setStatus("waitingOtherAudio");
-        setPlaybackState("paused");
-        updatePlayPauseButton();
+    if (internalPauseReason) {
+        // Nos pausamos nosotros (ceder o recargar): no es interrupción.
+        const reason = internalPauseReason;
+        internalPauseReason = null;
+        if (reason === "yield") {
+            setStatus("waitingOtherAudio");
+            setPlaybackState("paused");
+            updatePlayPauseButton();
+        }
         return;
     }
     if (userStopped || playbackIntent === "stopped") {
@@ -978,14 +1081,16 @@ audioPlayer.addEventListener("error", () => {
 document.addEventListener("visibilitychange", () => {
     if (!document.hidden) {
         hiddenSince = 0;
+        backgroundExplicit = false;
+        clearHiddenYieldTimer();
         stopAudioSessionWatch();
         resumeAfterReturn();
     } else {
-        // No pausar solo por ocultarse: eso rompería escuchar con la
-        // pantalla bloqueada o en segundo plano. Solo registrar cuándo
-        // y vigilar audioSession por si otra app toma el sonido.
         if (!hiddenSince) hiddenSince = Date.now();
         startAudioSessionWatch();
+        // Android: ceder al ocultarse sonando (salvo play explícito en
+        // fondo). iOS: no, audioSession ya cede sin romper el fondo.
+        scheduleAndroidHiddenYield();
         if (quickPauseCount >= 1 && playbackIntent === "playing" && audioPlayer.paused) {
             yieldToOtherAudio();
         }
@@ -994,6 +1099,7 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () => {
     if (!hiddenSince) hiddenSince = Date.now();
     startAudioSessionWatch();
+    scheduleAndroidHiddenYield();
 });
 window.addEventListener("focus", resumeAfterReturn);
 window.addEventListener("pageshow", resumeAfterReturn);
@@ -1004,6 +1110,9 @@ function reconnectAudio() {
     // Botón Reconectar: gesto del usuario, nueva serie de intentos.
     userStopped = false;
     playbackIntent = "playing";
+    pausedByUserAt = 0;
+    backgroundExplicit = false;
+    clearHiddenYieldTimer();
     resumeAttempts = 0;
     quickPauseCount = 0;
     systemPauseTimes = [];
@@ -1157,6 +1266,7 @@ setupMediaSession();
         navigator.audioSession.addEventListener("statechange", handleAudioSessionState);
     } catch (e) { /* audioSession no disponible: sigue la estrategia general */ }
 })();
+if (appVersion) appVersion.textContent = APP_VERSION;
 applyLanguage(detectLanguage(), false);
 loadCountries();
 loadLanguages();

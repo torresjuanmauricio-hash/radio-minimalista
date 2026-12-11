@@ -375,3 +375,5 @@ form input[type="search"] { grid-column: span 2; }
         scroll-behavior: auto !important;
     }
 }
+
+.app-version { text-align: center; font-size: 0.75rem; opacity: 0.55; margin: 0.5rem 0 1rem; }
