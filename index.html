@@ -74,7 +74,12 @@
             <p id="player-status" class="player-status" role="status" aria-live="polite"></p>
             <div class="player-controls">
                 <button id="prevBtn" class="nav-btn" type="button" aria-label="Emisora anterior" title="Emisora anterior">⏮</button>
-                <audio id="audioPlayer" controls playsinline preload="none"></audio>
+                <button id="playPauseBtn" class="play-pause-btn" type="button" aria-label="Pausar" title="Pausar">⏸</button>
+                <label class="volume-control">
+                    <span aria-hidden="true">🔊</span>
+                    <input id="volumeControl" type="range" min="0" max="1" step="0.05" value="1" aria-label="Volumen">
+                </label>
+                <audio id="audioPlayer" playsinline preload="none"></audio>
                 <button id="nextBtn" class="nav-btn" type="button" aria-label="Emisora siguiente" title="Emisora siguiente">⏭</button>
             </div>
             <div class="player-actions">
