@@ -23,6 +23,7 @@ const I18N = {
         favorite: "Favorito", removeFavorite: "Quitar de favoritos", playStation: "Reproducir", pauseStation: "Pausar", volume: "Volumen",
         playing: "Reproduciendo", paused: "Pausado", stopped: "Detenido", loading: "Cargando...",
         resumeTap: "Toca Reconectar para seguir escuchando.",
+        waitingOtherAudio: "En espera: otro audio está sonando. Volveré al regresar a la app.",
         playError: "No se pudo reproducir esta emisora. Prueba reconectar u otra emisora.",
         insecure: "Esta emisora usa un protocolo inseguro y no se puede reproducir.",
         iosTitle: "Añadir a pantalla de inicio",
@@ -48,6 +49,7 @@ const I18N = {
         favorite: "Favorite", removeFavorite: "Remove from favorites", playStation: "Play", pauseStation: "Pause", volume: "Volume",
         playing: "Playing", paused: "Paused", stopped: "Stopped", loading: "Loading...",
         resumeTap: "Tap Reconnect to keep listening.",
+        waitingOtherAudio: "Waiting: other audio is playing. I will resume when you return.",
         playError: "This station could not be played. Try reconnecting or another station.",
         insecure: "This station uses an insecure protocol and cannot be played.",
         iosTitle: "Add to Home Screen",
@@ -73,6 +75,7 @@ const I18N = {
         favorite: "Preferito", removeFavorite: "Rimuovi dai preferiti", playStation: "Riproduci", pauseStation: "Pausa", volume: "Volume",
         playing: "In riproduzione", paused: "In pausa", stopped: "Fermato", loading: "Caricamento...",
         resumeTap: "Tocca Riconnetti per continuare ad ascoltare.",
+        waitingOtherAudio: "In attesa: un altro audio è in riproduzione. Riprenderò al tuo ritorno.",
         playError: "Impossibile riprodurre questa stazione. Prova a riconnetterti o un'altra stazione.",
         insecure: "Questa stazione usa un protocollo non sicuro e non può essere riprodotta.",
         iosTitle: "Aggiungi alla schermata Home",
@@ -98,6 +101,7 @@ const I18N = {
         favorite: "Favorit", removeFavorite: "Aus Favoriten entfernen", playStation: "Abspielen", pauseStation: "Pausieren", volume: "Lautstärke",
         playing: "Wiedergabe läuft", paused: "Pausiert", stopped: "Gestoppt", loading: "Wird geladen...",
         resumeTap: "Tippe auf Erneut verbinden, um weiterzuhören.",
+        waitingOtherAudio: "Warten: Anderes Audio läuft. Ich spiele weiter, wenn du zurückkommst.",
         playError: "Dieser Sender konnte nicht abgespielt werden. Verbinde dich erneut oder wähle einen anderen Sender.",
         insecure: "Dieser Sender nutzt ein unsicheres Protokoll und kann nicht abgespielt werden.",
         iosTitle: "Zum Home-Bildschirm hinzufügen",
@@ -123,6 +127,7 @@ const I18N = {
         favorite: "Favorito", removeFavorite: "Remover dos favoritos", playStation: "Reproduzir", pauseStation: "Pausar", volume: "Volume",
         playing: "Reproduzindo", paused: "Pausado", stopped: "Parado", loading: "Carregando...",
         resumeTap: "Toque em Reconectar para continuar ouvindo.",
+        waitingOtherAudio: "Aguardando: outro áudio está tocando. Retomarei quando você voltar.",
         playError: "Não foi possível reproduzir esta emissora. Tente reconectar ou outra emissora.",
         insecure: "Esta emissora usa um protocolo inseguro e não pode ser reproduzida.",
         iosTitle: "Adicionar à tela de início",
@@ -168,6 +173,14 @@ let playbackIntent = "stopped"; // "playing" | "paused" | "stopped"
 let interruptedAt = 0;
 let resumeAttempts = 0;
 let playbackGeneration = 0;
+// Anti-pelea por el audio: si otra app (TikTok, YouTube, WhatsApp) vuelve a
+// pausarnos justo después de reintentar, cedemos y esperamos en silencio
+// hasta que el usuario vuelva a la app o pulse reproducir.
+let lastPlayAttemptAt = 0;
+let lastPlayingAt = 0;
+let quickPauseCount = 0;
+let yieldingToOtherAudio = false;
+let stablePlayingTimer = null;
 const RESUME_DELAYS_MS = [1000, 2500, 5000, 10000, 20000];
 let statusKey = "";
 let countriesData = [];
@@ -453,6 +466,8 @@ function playStation(station, source) {
     playbackIntent = "playing";
     interruptedAt = 0;
     resumeAttempts = 0;
+    quickPauseCount = 0;
+    yieldingToOtherAudio = false;
     playbackGeneration += 1;
     const generation = playbackGeneration;
     currentStationText.textContent = station.name || t("selectedStation");
@@ -519,8 +534,10 @@ function setupMediaSession() {
             userStopped = false;
             playbackIntent = "playing";
             resumeAttempts = 0;
+            quickPauseCount = 0;
+            yieldingToOtherAudio = false;
             updatePlayPauseButton();
-            attemptResume({ reload: !audioPlayer.src || needsLiveReload() });
+            attemptResume({ reload: !audioPlayer.src || needsLiveReload(), manual: true });
         },
         pause: () => pauseByUser(),
         stop: () => {
@@ -574,6 +591,8 @@ function pauseByUser() {
     playbackIntent = "paused";
     interruptedAt = 0;
     resumeAttempts = 0;
+    quickPauseCount = 0;
+    yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
     reconnectBtn.classList.add("hidden");
@@ -588,11 +607,13 @@ function playByUser() {
     userStopped = false;
     playbackIntent = "playing";
     resumeAttempts = 0;
+    quickPauseCount = 0;
+    yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
     reconnectBtn.classList.add("hidden");
     updatePlayPauseButton();
-    attemptResume({ reload: !audioPlayer.src || needsLiveReload() });
+    attemptResume({ reload: !audioPlayer.src || needsLiveReload(), manual: true });
 }
 
 playPauseBtn.addEventListener("click", () => {
@@ -619,8 +640,28 @@ function handlePlayFailure(error, generation) {
     scheduleResume("play-error");
 }
 
+function audioSessionState() {
+    // Mejora progresiva iOS/Safari: si el sistema dice "interrupted"
+    // (llamada), esperamos a que vuelva a "active" sin reintentar a ciegas.
+    try {
+        return (typeof navigator !== "undefined" && navigator.audioSession)
+            ? navigator.audioSession.state : null;
+    } catch (e) { return null; }
+}
+
+function yieldToOtherAudio() {
+    yieldingToOtherAudio = true;
+    clearResumeTimer();
+    setStatus("waitingOtherAudio");
+    setPlaybackState("paused");
+    updatePlayPauseButton();
+    showReconnectButton();
+}
+
 function scheduleResume(reason, delayMs) {
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
+    if (yieldingToOtherAudio) return; // otra app tiene el audio: no pelear
+    if (audioSessionState() === "interrupted") return; // iOS avisará al liberarse
     if (reconnectTimeout) return; // un solo temporizador: no posponer sin fin
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setStatus("loading");
@@ -643,8 +684,10 @@ function scheduleResume(reason, delayMs) {
         reconnectTimeout = null;
         if (generation !== playbackGeneration) return;
         attemptResume({
+            // Recargar solo tras error real o interrupción larga, no en
+            // cada intento breve: recargar también "pelea" por el audio.
             reload: reason === "error" || reason === "ended" || reason === "stalled" ||
-                reason === "waiting" || needsLiveReload() || resumeAttempts > 0
+                reason === "waiting" || needsLiveReload()
         });
     }, delay);
 }
@@ -652,6 +695,8 @@ function scheduleResume(reason, delayMs) {
 function attemptResume(options) {
     const opts = options || {};
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
+    if (yieldingToOtherAudio && !opts.manual) return;
+    if (audioSessionState() === "interrupted" && !opts.manual) return;
     if (!audioPlayer.paused && !opts.reload) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setStatus("loading");
@@ -660,6 +705,7 @@ function attemptResume(options) {
     const generation = playbackGeneration;
     const station = currentStation;
     isReconnecting = true;
+    lastPlayAttemptAt = Date.now();
     resumeAttempts += 1;
     setStatus("loading");
     if (opts.reload || !audioPlayer.src) {
@@ -683,8 +729,11 @@ function attemptResume(options) {
 function resumeAfterReturn() {
     // Volver a la app, recuperar foco o recuperar red: nueva oportunidad.
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
-    if (!audioPlayer.paused && !interruptedAt) return;
+    if (!audioPlayer.paused && !interruptedAt && !yieldingToOtherAudio) return;
     resumeAttempts = 0;
+    quickPauseCount = 0;
+    yieldingToOtherAudio = false;
+    reconnectBtn.classList.add("hidden");
     clearResumeTimer();
     scheduleResume("return", 300);
 }
@@ -714,7 +763,13 @@ audioPlayer.addEventListener("playing", () => {
     isReconnecting = false;
     interruptedAt = 0;
     resumeAttempts = 0;
+    lastPlayingAt = Date.now();
     clearResumeTimer();
+    if (stablePlayingTimer) clearTimeout(stablePlayingTimer);
+    stablePlayingTimer = setTimeout(() => {
+        stablePlayingTimer = null;
+        quickPauseCount = 0; // sonó estable: la próxima interrupción es nueva
+    }, 10000);
     reconnectBtn.classList.add("hidden");
     setStatus("playing");
     setPlaybackState("playing");
@@ -736,8 +791,29 @@ audioPlayer.addEventListener("pause", () => {
     // Estaba sonando y nadie pidió pausa: interrupción del sistema.
     // iOS (llamada/otro audio) y Android (audio focus) llegan por aquí.
     if (!interruptedAt) interruptedAt = Date.now();
+    if (stablePlayingTimer) { clearTimeout(stablePlayingTimer); stablePlayingTimer = null; }
     setPlaybackState("paused");
-    scheduleResume("interrupted");
+    const now = Date.now();
+    const quickRepause = resumeAttempts > 0 &&
+        (now - lastPlayAttemptAt < 5000 || (lastPlayingAt && now - lastPlayingAt < 5000));
+    if (quickRepause) quickPauseCount += 1;
+    if (audioSessionState() === "interrupted") {
+        // Llamada en iOS: esperar la señal de liberación, sin reintentos.
+        clearResumeTimer();
+        setStatus("loading");
+        return;
+    }
+    if (quickPauseCount >= 2 || (quickPauseCount >= 1 && document.hidden)) {
+        // Otra app está sonando y nos pausa al reintentar: ceder en
+        // silencio hasta volver a la app o pulsar reproducir/reconectar.
+        yieldToOtherAudio();
+        return;
+    }
+    // Primera interrupción: si el usuario cambió a otra app (página
+    // oculta) esperar un poco más antes de intentar; si es una llamada
+    // breve o un sonido corto, se reanuda al liberarse el audio.
+    const delay = quickPauseCount >= 1 ? 4000 : (document.hidden ? 2500 : 1000);
+    scheduleResume("interrupted", delay);
 });
 audioPlayer.addEventListener("waiting", () => {
     if (!audioPlayer.paused && playbackIntent === "playing" && !userStopped) {
@@ -764,6 +840,9 @@ audioPlayer.addEventListener("error", () => {
 
 document.addEventListener("visibilitychange", () => {
     if (!document.hidden) resumeAfterReturn();
+    else if (quickPauseCount >= 1 && playbackIntent === "playing" && audioPlayer.paused) {
+        yieldToOtherAudio();
+    }
 });
 window.addEventListener("focus", resumeAfterReturn);
 window.addEventListener("pageshow", resumeAfterReturn);
@@ -775,11 +854,13 @@ function reconnectAudio() {
     userStopped = false;
     playbackIntent = "playing";
     resumeAttempts = 0;
+    quickPauseCount = 0;
+    yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
     reconnectBtn.classList.add("hidden");
     updatePlayPauseButton();
-    attemptResume({ reload: true });
+    attemptResume({ reload: true, manual: true });
 }
 function showReconnectButton() { reconnectBtn.classList.remove("hidden"); }
 reconnectBtn.addEventListener("click", reconnectAudio);
@@ -916,6 +997,24 @@ if ("serviceWorker" in navigator) {
 
 // ====== INICIALIZACIÓN ======
 setupMediaSession();
+(function setupAudioSession() {
+    try {
+        if (typeof navigator === "undefined" || !navigator.audioSession) return;
+        navigator.audioSession.type = "playback";
+        navigator.audioSession.addEventListener("statechange", () => {
+            if (audioSessionState() === "active" && playbackIntent === "playing" &&
+                !userStopped && audioPlayer.paused) {
+                quickPauseCount = 0;
+                yieldingToOtherAudio = false;
+                resumeAttempts = 0;
+                clearResumeTimer();
+                scheduleResume("return", 300);
+            } else if (audioSessionState() === "interrupted") {
+                clearResumeTimer();
+            }
+        });
+    } catch (e) { /* audioSession no disponible: sigue la estrategia general */ }
+})();
 applyLanguage(detectLanguage(), false);
 loadCountries();
 loadLanguages();
