@@ -177,10 +177,24 @@ let playbackGeneration = 0;
 // pausarnos justo después de reintentar, cedemos y esperamos en silencio
 // hasta que el usuario vuelva a la app o pulse reproducir.
 let lastPlayAttemptAt = 0;
+let lastAutoResumeAt = 0;
 let lastPlayingAt = 0;
 let quickPauseCount = 0;
+let systemPauseTimes = [];
 let yieldingToOtherAudio = false;
+let yieldPauseInProgress = false;
 let stablePlayingTimer = null;
+// Iteración 3: distinguir "el usuario cambió de app" de "llamada con la
+// pantalla bloqueada". Si el sistema nos pausa poco después de ocultarse
+// la página, lo probable es que el usuario abrió WhatsApp/YouTube/TikTok
+// y puso otro audio: cedemos sin reintentar. Si la página llevaba mucho
+// oculta (bloqueo/fondo) y llega una pausa, puede ser una llamada:
+// reintentamos una vez con cautela y cedemos si nos vuelven a pausar.
+let hiddenSince = (typeof document !== "undefined" && document.hidden) ? Date.now() : 0;
+let audioSessionWatchTimer = null;
+const APP_SWITCH_WINDOW_MS = 15000;
+const QUICK_REPAUSE_WINDOW_MS = 10000;
+const STABLE_PLAYING_MS = 20000;
 const RESUME_DELAYS_MS = [1000, 2500, 5000, 10000, 20000];
 let statusKey = "";
 let countriesData = [];
@@ -467,11 +481,14 @@ function playStation(station, source) {
     interruptedAt = 0;
     resumeAttempts = 0;
     quickPauseCount = 0;
+    systemPauseTimes = [];
+    lastAutoResumeAt = 0;
     yieldingToOtherAudio = false;
     playbackGeneration += 1;
     const generation = playbackGeneration;
     currentStationText.textContent = station.name || t("selectedStation");
     setStatus("loading");
+    assertAudioSessionType();
     audioPlayer.src = station.url_resolved;
     playerContainer.classList.remove("hidden");
     reconnectBtn.classList.add("hidden");
@@ -535,6 +552,8 @@ function setupMediaSession() {
             playbackIntent = "playing";
             resumeAttempts = 0;
             quickPauseCount = 0;
+            systemPauseTimes = [];
+            lastAutoResumeAt = 0;
             yieldingToOtherAudio = false;
             updatePlayPauseButton();
             attemptResume({ reload: !audioPlayer.src || needsLiveReload(), manual: true });
@@ -592,6 +611,8 @@ function pauseByUser() {
     interruptedAt = 0;
     resumeAttempts = 0;
     quickPauseCount = 0;
+    systemPauseTimes = [];
+    lastAutoResumeAt = 0;
     yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
@@ -608,6 +629,8 @@ function playByUser() {
     playbackIntent = "playing";
     resumeAttempts = 0;
     quickPauseCount = 0;
+    systemPauseTimes = [];
+    lastAutoResumeAt = 0;
     yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
@@ -641,27 +664,105 @@ function handlePlayFailure(error, generation) {
 }
 
 function audioSessionState() {
-    // Mejora progresiva iOS/Safari: si el sistema dice "interrupted"
-    // (llamada), esperamos a que vuelva a "active" sin reintentar a ciegas.
+    // Mejora progresiva iOS/Safari: "interrupted" = el sistema suspendió
+    // la sesión (llamada u otra app con control exclusivo); "inactive" =
+    // la sesión ya no es la activa. En ambos casos no hay que pelear.
     try {
         return (typeof navigator !== "undefined" && navigator.audioSession)
             ? navigator.audioSession.state : null;
     } catch (e) { return null; }
 }
 
-function yieldToOtherAudio() {
+function assertAudioSessionType() {
+    // WebKit puede restablecer el tipo tras una interrupción; reafirmar
+    // "playback" en cada gesto/reproducción conserva fondo y pantalla
+    // bloqueada. Sin audioSession (Android) no hace nada.
+    try {
+        if (typeof navigator !== "undefined" && navigator.audioSession &&
+            navigator.audioSession.type !== "playback") {
+            navigator.audioSession.type = "playback";
+        }
+    } catch (e) { /* audioSession no disponible */ }
+}
+
+function isRecentAppSwitch(now) {
+    return document.hidden && hiddenSince > 0 &&
+        (now || Date.now()) - hiddenSince <= APP_SWITCH_WINDOW_MS;
+}
+
+function yieldToOtherAudio(pauseElement) {
+    // Ceder en silencio: sin reintentos hasta volver a la app o pulsar
+    // reproducir/reconectar. Si el sistema ni siquiera nos pausó (iPhone:
+    // radio y TikTok sonando a la vez), nos pausamos nosotros.
     yieldingToOtherAudio = true;
     clearResumeTimer();
+    if (pauseElement && !audioPlayer.paused) {
+        yieldPauseInProgress = true;
+        audioPlayer.pause();
+    }
     setStatus("waitingOtherAudio");
     setPlaybackState("paused");
     updatePlayPauseButton();
     showReconnectButton();
 }
 
+function handleAudioSessionState() {
+    const state = audioSessionState();
+    if (!state || userStopped || playbackIntent !== "playing") return;
+    if (state === "inactive") {
+        // Otra app es la sesión activa: ceder aunque el elemento siga
+        // sonando encima (caso iPhone con TikTok/YouTube).
+        yieldToOtherAudio(true);
+    } else if (state === "interrupted") {
+        clearResumeTimer();
+        if (isRecentAppSwitch()) {
+            // Interrupción justo tras cambiar de app: otro audio manda.
+            yieldToOtherAudio(true);
+        } else {
+            // Llamada con la app visible o bloqueo largo: esperar a que
+            // el sistema devuelva la sesión ("active") sin reintentar.
+            setStatus("loading");
+        }
+    } else if (state === "active" && audioPlayer.paused) {
+        if (yieldingToOtherAudio && document.hidden) return; // seguimos cediendo
+        quickPauseCount = 0;
+        systemPauseTimes = [];
+        yieldingToOtherAudio = false;
+        resumeAttempts = 0;
+        clearResumeTimer();
+        scheduleResume("return", 300);
+    }
+}
+
+function startAudioSessionWatch() {
+    // En segundo plano iOS puede no pausarnos ni avisar por evento cuando
+    // otra app empieza a sonar; vigilar el estado mientras estamos
+    // ocultos y sonando. Solo actúa si audioSession existe (iOS/Safari).
+    if (audioSessionWatchTimer || typeof setInterval === "undefined") return;
+    if (!audioSessionState()) return;
+    audioSessionWatchTimer = setInterval(() => {
+        if (!document.hidden || playbackIntent !== "playing" || userStopped ||
+            yieldingToOtherAudio) {
+            stopAudioSessionWatch();
+            return;
+        }
+        const state = audioSessionState();
+        if (state && state !== "active") handleAudioSessionState();
+    }, 2000);
+}
+
+function stopAudioSessionWatch() {
+    if (audioSessionWatchTimer && typeof clearInterval !== "undefined") {
+        clearInterval(audioSessionWatchTimer);
+    }
+    audioSessionWatchTimer = null;
+}
+
 function scheduleResume(reason, delayMs) {
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
     if (yieldingToOtherAudio) return; // otra app tiene el audio: no pelear
-    if (audioSessionState() === "interrupted") return; // iOS avisará al liberarse
+    const sessionState = audioSessionState();
+    if (sessionState === "interrupted" || sessionState === "inactive") return;
     if (reconnectTimeout) return; // un solo temporizador: no posponer sin fin
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setStatus("loading");
@@ -696,7 +797,8 @@ function attemptResume(options) {
     const opts = options || {};
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
     if (yieldingToOtherAudio && !opts.manual) return;
-    if (audioSessionState() === "interrupted" && !opts.manual) return;
+    const sessionState = audioSessionState();
+    if ((sessionState === "interrupted" || sessionState === "inactive") && !opts.manual) return;
     if (!audioPlayer.paused && !opts.reload) return;
     if (typeof navigator !== "undefined" && navigator.onLine === false) {
         setStatus("loading");
@@ -706,6 +808,7 @@ function attemptResume(options) {
     const station = currentStation;
     isReconnecting = true;
     lastPlayAttemptAt = Date.now();
+    if (!opts.manual) lastAutoResumeAt = lastPlayAttemptAt;
     resumeAttempts += 1;
     setStatus("loading");
     if (opts.reload || !audioPlayer.src) {
@@ -729,9 +832,13 @@ function attemptResume(options) {
 function resumeAfterReturn() {
     // Volver a la app, recuperar foco o recuperar red: nueva oportunidad.
     if (!currentStation || userStopped || playbackIntent !== "playing") return;
+    if (yieldingToOtherAudio && document.hidden) return; // otra app sigue mandando
+    if (!document.hidden) hiddenSince = 0;
     if (!audioPlayer.paused && !interruptedAt && !yieldingToOtherAudio) return;
     resumeAttempts = 0;
     quickPauseCount = 0;
+    systemPauseTimes = [];
+    lastAutoResumeAt = 0;
     yieldingToOtherAudio = false;
     reconnectBtn.classList.add("hidden");
     clearResumeTimer();
@@ -765,11 +872,16 @@ audioPlayer.addEventListener("playing", () => {
     resumeAttempts = 0;
     lastPlayingAt = Date.now();
     clearResumeTimer();
+    // No borrar intentos/pausas rápidas al primer "playing": si otra app
+    // nos vuelve a pausar enseguida, hay que reconocer la pelea y ceder.
+    // Solo un rato sonando estable limpia los contadores.
     if (stablePlayingTimer) clearTimeout(stablePlayingTimer);
     stablePlayingTimer = setTimeout(() => {
         stablePlayingTimer = null;
-        quickPauseCount = 0; // sonó estable: la próxima interrupción es nueva
-    }, 10000);
+        resumeAttempts = 0;
+        quickPauseCount = 0;
+        systemPauseTimes = [];
+    }, STABLE_PLAYING_MS);
     reconnectBtn.classList.add("hidden");
     setStatus("playing");
     setPlaybackState("playing");
@@ -777,6 +889,14 @@ audioPlayer.addEventListener("playing", () => {
     updateMediaSession();
 });
 audioPlayer.addEventListener("pause", () => {
+    if (yieldPauseInProgress) {
+        // Nos pausamos nosotros al ceder: no es una interrupción nueva.
+        yieldPauseInProgress = false;
+        setStatus("waitingOtherAudio");
+        setPlaybackState("paused");
+        updatePlayPauseButton();
+        return;
+    }
     if (userStopped || playbackIntent === "stopped") {
         setPlaybackState("none");
         return;
@@ -794,26 +914,43 @@ audioPlayer.addEventListener("pause", () => {
     if (stablePlayingTimer) { clearTimeout(stablePlayingTimer); stablePlayingTimer = null; }
     setPlaybackState("paused");
     const now = Date.now();
-    const quickRepause = resumeAttempts > 0 &&
-        (now - lastPlayAttemptAt < 5000 || (lastPlayingAt && now - lastPlayingAt < 5000));
+    systemPauseTimes = systemPauseTimes.filter((t) => now - t < 30000);
+    systemPauseTimes.push(now);
+    // Re-pausa poco después de un reintento automático: otra app tiene
+    // el audio y nos lo quita. (Antes esto exigía resumeAttempts > 0,
+    // pero "playing" lo ponía a cero y la pelea nunca se detectaba.)
+    const quickRepause = lastAutoResumeAt > 0 &&
+        now - lastAutoResumeAt < QUICK_REPAUSE_WINDOW_MS;
     if (quickRepause) quickPauseCount += 1;
-    if (audioSessionState() === "interrupted") {
+    const sessionState = audioSessionState();
+    if (sessionState === "inactive") { yieldToOtherAudio(); return; }
+    if (sessionState === "interrupted") {
+        if (isRecentAppSwitch(now)) { yieldToOtherAudio(); return; }
         // Llamada en iOS: esperar la señal de liberación, sin reintentos.
         clearResumeTimer();
         setStatus("loading");
         return;
     }
-    if (quickPauseCount >= 2 || (quickPauseCount >= 1 && document.hidden)) {
-        // Otra app está sonando y nos pausa al reintentar: ceder en
-        // silencio hasta volver a la app o pulsar reproducir/reconectar.
+    if (isRecentAppSwitch(now)) {
+        // Pausa poco después de ocultarse la página: el usuario cambió
+        // a WhatsApp/YouTube/TikTok y puso otro audio. Ceder sin
+        // reintentar: nada de intermitencia ni de interrumpir el short.
         yieldToOtherAudio();
         return;
     }
-    // Primera interrupción: si el usuario cambió a otra app (página
-    // oculta) esperar un poco más antes de intentar; si es una llamada
-    // breve o un sonido corto, se reanuda al liberarse el audio.
-    const delay = quickPauseCount >= 1 ? 4000 : (document.hidden ? 2500 : 1000);
-    scheduleResume("interrupted", delay);
+    if (quickPauseCount >= 1 || systemPauseTimes.length >= 3) {
+        // Ya reintentamos y nos volvieron a pausar, o hay pausas
+        // repetidas en poco tiempo (ducking/intermitencia en Android):
+        // ceder en silencio hasta volver a la app o pulsar reproducir.
+        yieldToOtherAudio();
+        return;
+    }
+    // Primera interrupción sin cambio reciente de app: con la app
+    // visible, reanudar pronto (llamada breve/sonido corto); con la
+    // página oculta desde hace rato (bloqueo/fondo), un intento con
+    // cautela por si fue una llamada. Si otra app sigue sonando, la
+    // re-pausa rápida de arriba nos hará ceder.
+    scheduleResume("interrupted", document.hidden ? 4000 : 1000);
 });
 audioPlayer.addEventListener("waiting", () => {
     if (!audioPlayer.paused && playbackIntent === "playing" && !userStopped) {
@@ -839,10 +976,24 @@ audioPlayer.addEventListener("error", () => {
 });
 
 document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) resumeAfterReturn();
-    else if (quickPauseCount >= 1 && playbackIntent === "playing" && audioPlayer.paused) {
-        yieldToOtherAudio();
+    if (!document.hidden) {
+        hiddenSince = 0;
+        stopAudioSessionWatch();
+        resumeAfterReturn();
+    } else {
+        // No pausar solo por ocultarse: eso rompería escuchar con la
+        // pantalla bloqueada o en segundo plano. Solo registrar cuándo
+        // y vigilar audioSession por si otra app toma el sonido.
+        if (!hiddenSince) hiddenSince = Date.now();
+        startAudioSessionWatch();
+        if (quickPauseCount >= 1 && playbackIntent === "playing" && audioPlayer.paused) {
+            yieldToOtherAudio();
+        }
     }
+});
+window.addEventListener("pagehide", () => {
+    if (!hiddenSince) hiddenSince = Date.now();
+    startAudioSessionWatch();
 });
 window.addEventListener("focus", resumeAfterReturn);
 window.addEventListener("pageshow", resumeAfterReturn);
@@ -855,6 +1006,8 @@ function reconnectAudio() {
     playbackIntent = "playing";
     resumeAttempts = 0;
     quickPauseCount = 0;
+    systemPauseTimes = [];
+    lastAutoResumeAt = 0;
     yieldingToOtherAudio = false;
     playbackGeneration += 1;
     clearResumeTimer();
@@ -1001,18 +1154,7 @@ setupMediaSession();
     try {
         if (typeof navigator === "undefined" || !navigator.audioSession) return;
         navigator.audioSession.type = "playback";
-        navigator.audioSession.addEventListener("statechange", () => {
-            if (audioSessionState() === "active" && playbackIntent === "playing" &&
-                !userStopped && audioPlayer.paused) {
-                quickPauseCount = 0;
-                yieldingToOtherAudio = false;
-                resumeAttempts = 0;
-                clearResumeTimer();
-                scheduleResume("return", 300);
-            } else if (audioSessionState() === "interrupted") {
-                clearResumeTimer();
-            }
-        });
+        navigator.audioSession.addEventListener("statechange", handleAudioSessionState);
     } catch (e) { /* audioSession no disponible: sigue la estrategia general */ }
 })();
 applyLanguage(detectLanguage(), false);
