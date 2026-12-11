@@ -1,4 +1,4 @@
-const CACHE_NAME = "radio-minimalista-v1";
+const CACHE_NAME = "radio-minimalista-v2";
 const SHELL = [
     "./",
     "./index.html",
